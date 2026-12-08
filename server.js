@@ -371,6 +371,20 @@ app.delete('/api/admin/items/:id', (req, res) => {
   res.json({ ok: true });
 });
 
+// QR code that opens this website (or a table's ordering link). Uses the address the admin is browsing on,
+// so it is always right for wherever the site is hosted.
+app.get('/api/admin/qr', async (req, res) => {
+  const p = String(req.query.path || '/');
+  if (!/^\/(\?table=\d{1,3})?$/.test(p)) return fail(res, 400, 'Bad path');
+  const url = `${req.protocol}://${req.get('host')}${p}`;
+  const opts = { margin: 2, errorCorrectionLevel: 'H', color: { dark: '#17110f', light: '#ffffff' } };
+  const name = p === '/' ? 'downtown-website-qr' : `downtown-table-${p.split('=')[1]}-qr`;
+  if (req.query.download) res.set('Content-Disposition', `attachment; filename="${name}.${req.query.format === 'png' ? 'png' : 'svg'}"`);
+  res.set('Cache-Control', 'no-store');
+  if (req.query.format === 'png') return res.type('png').send(await QRCode.toBuffer(url, { ...opts, width: 1200 }));
+  res.type('image/svg+xml').send(await QRCode.toString(url, { ...opts, type: 'svg' }));
+});
+
 app.get('/api/admin/settings', (_req, res) => res.json({ settings: getSettings(), razorpay: RAZORPAY }));
 app.put('/api/admin/settings', (req, res) => {
   const b = { ...(req.body || {}) };

@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Down Town · QR posters</title>
+  <meta name="robots" content="noindex">
+  <link rel="stylesheet" href="/styles.css">
+  <style>
+    body { background: #ece6e1; margin: 0; }
+    .bar { position: sticky; top: 0; z-index: 5; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 12px 16px; background: var(--ink); color: #fff; }
+    .bar b { flex: 1; font-size: 15px; }
+    .bar label { font-size: 13px; font-weight: 700; display: flex; align-items: center; gap: 6px; }
+    .bar input { width: 64px; color: var(--ink); font-weight: 700; border: 0; border-radius: 8px; padding: 7px 8px; }
+    .sheets { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr)); gap: 18px; padding: 18px; max-width: 1200px; margin: 0 auto; }
+    .poster { background: #fff; border-radius: 22px; overflow: hidden; box-shadow: var(--shadow); text-align: center; display: flex; flex-direction: column; }
+    .poster .top { background: var(--ink); color: #fff; padding: 26px 20px 22px; background-image: radial-gradient(400px 200px at 0% 0%, rgba(215, 38, 46, .5), transparent 60%); }
+    .poster .logo-mark { display: inline-block; font-size: 22px; padding: 9px 10px 8px; }
+    .poster h1 { font-family: var(--display); font-weight: 400; text-transform: uppercase; font-size: 40px; letter-spacing: .5px; margin: 14px 0 0; line-height: 1; }
+    .poster h1 em { font-style: normal; color: var(--red); }
+    .poster .sub { font-family: var(--serif); font-style: italic; color: var(--gold); font-size: 18px; margin-top: 6px; }
+    .poster .qr { padding: 22px 22px 6px; }
+    .poster .qr img { width: 78%; max-width: 300px; aspect-ratio: 1; display: block; margin: 0 auto; }
+    .poster .table { display: inline-block; margin-top: 10px; background: var(--red); color: #fff; font-weight: 800; letter-spacing: 2px; text-transform: uppercase; font-size: 15px; border-radius: 999px; padding: 7px 18px; }
+    .poster .how { display: flex; justify-content: center; gap: 14px; font-size: 12px; font-weight: 700; color: var(--ink-2); padding: 12px 16px 4px; flex-wrap: wrap; }
+    .poster .how span::before { content: attr(data-n); display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--ink); color: #fff; font-size: 10px; margin-right: 5px; }
+    .poster .foot { margin-top: auto; padding: 12px 16px 18px; font-size: 12px; font-weight: 600; color: var(--muted); }
+    .poster .foot b { color: var(--ink); }
+    .msg { max-width: 520px; margin: 40px auto; background: #fff; border-radius: 18px; padding: 22px; font-weight: 600; text-align: center; }
+    @media print {
+      @page { size: A5 portrait; margin: 8mm; }
+      body { background: #fff; }
+      .bar { display: none; }
+      .sheets { display: block; padding: 0; }
+      .poster { box-shadow: none; border: 1px solid #ddd; height: calc(210mm - 16mm); break-after: page; border-radius: 16px; }
+      .poster .qr img { width: 72%; }
+      * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    }
+  </style>
+</head>
+<body>
+  <div class="bar">
+    <b>QR posters · print on A5 (or A4, 2 per sheet)</b>
+    <label>Tables <input type="number" id="n" min="0" max="60"></label>
+    <button class="btn btn-primary" onclick="print()">🖨 Print</button>
+  </div>
+  <div class="sheets" id="sheets"></div>
+  <script type="module">
+    const q = new URLSearchParams(location.search);
+    const n = document.getElementById('n');
+    n.value = Math.min(Math.max(parseInt(q.get('tables') ?? '0', 10) || 0, 0), 60);
+    const host = location.host;
+
+    function poster(table) {
+      const path = table ? `/?table=${table}` : '/';
+      return `<article class="poster">
+        <div class="top"><span class="logo-mark">DOWN<br>TOWN</span>
+          <h1>Scan to <em>order</em></h1><div class="sub">${table ? 'right from your table' : 'delivery · takeaway · dine-in'}</div></div>
+        <div class="qr"><img src="/api/admin/qr?path=${encodeURIComponent(path)}" alt="QR code">
+          ${table ? `<div class="table">Table ${table}</div>` : ''}</div>
+        <div class="how"><span data-n="1">Scan</span><span data-n="2">Pick your food</span><span data-n="3">${table ? 'We serve you' : 'Pay & relax'}</span></div>
+        <div class="foot"><b>${host}</b><br>Opens 5:30 PM · 093818 18171 · Kayalpattinam</div>
+      </article>`;
+    }
+    async function render() {
+      const r = await fetch('/api/admin/me').then((x) => x.json()).catch(() => ({}));
+      const box = document.getElementById('sheets');
+      if (!r.admin) { box.outerHTML = '<div class="msg">Please <a href="/admin">sign in to the admin page</a> first, then open this page again.</div>'; return; }
+      const t = Math.min(Math.max(+n.value || 0, 0), 60);
+      box.innerHTML = poster(0) + Array.from({ length: t }, (_, i) => poster(i + 1)).join('');
+    }
+    n.addEventListener('change', render);
+    render();
+  </script>
+</body>
+</html>

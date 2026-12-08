@@ -305,6 +305,11 @@ $('#saveSettings').addEventListener('click', () => {
 });
 function renderTableLinks() {
   const n = Math.min(Math.max(+$('#tables').value || 0, 1), 60);
+  $('#siteQr').src = '/api/admin/qr?path=/';
+  $('#siteUrl').textContent = location.origin.replace(/^https?:\/\//, '');
+  $('#qrWarn').hidden = !/^(localhost|127\.|\[::1\])/.test(location.hostname);
+  $('#qrPng').href = '/api/admin/qr?path=/&format=png&download=1';
+  $('#qrPoster').href = `/admin/qr?tables=${n}`;
   $('#tableLinks').innerHTML = Array.from({ length: n }, (_, i) => {
     const url = `${location.origin}/?table=${i + 1}`;
     return `<div><b>T${i + 1}</b><code>${url}</code><button data-copy="${url}">Copy</button></div>`;

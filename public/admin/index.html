@@ -103,8 +103,20 @@
             <button class="btn btn-primary" id="saveUpi">Save UPI</button>
             <h3 style="margin-top:22px">Online payments (Razorpay)</h3>
             <p id="rzpStatus"></p>
+            <h3 style="margin-top:22px">Website QR code</h3>
+            <div class="qr-box">
+              <img id="siteQr" alt="QR code that opens the website" width="140" height="140">
+              <div>
+                <p class="muted">Scanning opens <b id="siteUrl"></b>. Put it on the counter, menu cards, bags and Instagram.</p>
+                <p class="qr-warn" id="qrWarn" hidden>⚠ You're on <b>localhost</b>, so this QR only works on this computer. Open the admin page on your live website (e.g. Render) to get the real QR.</p>
+                <div class="qr-actions">
+                  <a class="btn btn-primary" id="qrPng" download>⬇ Download PNG</a>
+                  <a class="btn btn-outline" id="qrPoster" target="_blank">🖨 Print posters</a>
+                </div>
+              </div>
+            </div>
             <h3 style="margin-top:22px">Table QR codes</h3>
-            <p class="muted">Print one QR per table. Customers scan it and their table number is filled in automatically.</p>
+            <p class="muted">Print one QR per table. Customers scan it and their table number is filled in automatically. <b>Print posters</b> above includes one poster per table.</p>
             <div class="form-2"><label class="field"><span>Number of tables</span><input type="number" id="tables" min="1" max="60" value="10"></label></div>
             <div class="table-links" id="tableLinks"></div>
           </div>
