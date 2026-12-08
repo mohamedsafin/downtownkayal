@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Down Town Kayalpattinam · Order Online</title>
+  <meta name="description" content="Order fried chicken, burgers, pizza, thick shakes and sundaes from Down Town, Kayalpattinam. Delivery, takeaway or dine-in.">
+  <meta name="theme-color" content="#17110f">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%23d7262e'/><text x='50' y='68' font-size='54' text-anchor='middle' fill='white' font-family='Impact,sans-serif'>DT</text></svg>">
+  <link rel="preload" as="image" href="/img/menu/fried-chicken.jpg">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="topbar" id="topbar">
+    <div class="topbar-in">
+      <a class="logo" href="/">
+        <span class="logo-mark">DOWN<br>TOWN</span>
+        <span class="logo-text"><b>DOWN TOWN</b><span>Kayalpattinam</span></span>
+      </a>
+      <div class="spacer"></div>
+      <span class="status-pill" id="statusPill">Open now</span>
+      <a class="btn btn-outline track-btn" id="trackBtn" hidden>Track order</a>
+      <a class="icon-btn" id="callBtn" aria-label="Call the restaurant" href="tel:+919381818171">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z"/></svg>
+      </a>
+    </div>
+  </header>
+
+  <section class="hero">
+    <div class="hero-card">
+      <div class="hero-copy">
+        <span class="kicker">Kayalpattinam's late-night favourite</span>
+        <h1>Crispy. <em>Loaded.</em><br><span class="serif">made fresh to order</span></h1>
+        <p class="lead">Signature fried chicken, loaded fries, burgers and pizza, plus thick shakes, falooda and sundaes. Order for delivery, takeaway, or straight from your table.</p>
+        <div class="hero-cta">
+          <a class="btn btn-primary" href="#menuStart">Explore the menu →</a>
+          <a class="btn btn-glass" href="https://www.google.com/maps/search/?api=1&query=Down+Town+Kayalpattinam" target="_blank" rel="noopener">📍 Get directions</a>
+        </div>
+        <div class="hero-meta">
+          <span><b>5:30 PM</b>Opens daily</span>
+          <span><b>Souk, Customs Rd</b>Odakkarai</span>
+          <a href="tel:+919381818171"><b>093818 18171</b>Call to order</a>
+        </div>
+      </div>
+      <div class="collage" aria-hidden="true">
+        <figure class="c1"><img src="/img/menu/fried-chicken.jpg" alt=""></figure>
+        <figure class="c2"><img src="/img/menu/loaded-fries-chicken.jpg" alt=""></figure>
+        <figure class="c3"><img src="/img/menu/death-by-chocolate.jpg" alt=""></figure>
+        <div class="price-tag"><small>Signature Fried Chicken</small>from <b>₹110</b></div>
+      </div>
+    </div>
+    <div class="modes" id="modes">
+      <button class="mode" data-type="delivery"><span class="ico">🛵</span><span><b>Delivery</b><small>To your doorstep</small></span></button>
+      <button class="mode" data-type="takeaway"><span class="ico">🛍️</span><span><b>Takeaway</b><small>Skip the queue</small></span></button>
+      <button class="mode" data-type="dinein"><span class="ico">🍽️</span><span><b>Dine-in</b><small>Order from your table</small></span></button>
+    </div>
+    <div class="table-banner" id="tableBanner" hidden>
+      <span class="num" id="tableNum"></span>
+      <div><b>You're ordering for your table</b><div class="muted" style="font-size:13px;font-weight:600">We'll bring it over. Pay online or at the counter.</div></div>
+    </div>
+  </section>
+
+  <main class="layout">
+    <div>
+      <section id="featured" hidden>
+        <div class="rail-head">
+          <div><span class="eyebrow">Most loved</span><h2 class="h-serif">Our <em>bestsellers</em></h2></div>
+        </div>
+        <div class="rail" id="rail"></div>
+      </section>
+
+      <div class="toolbar" id="menuStart">
+        <div class="search-row">
+          <label class="search">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <input id="search" type="search" placeholder="Search burgers, shakes, sundaes…" autocomplete="off">
+          </label>
+          <button class="veg-toggle" id="vegToggle"><span class="vmark"></span> Veg only</button>
+        </div>
+        <nav class="chips" id="chips"></nav>
+      </div>
+      <div id="menu"><div class="empty-state"><div>🍗</div>Loading menu…</div></div>
+    </div>
+
+    <aside class="cart" id="cart">
+      <div class="cart-head">
+        <h2>Your order</h2>
+        <button class="icon-btn cart-close" id="cartClose" aria-label="Close">✕</button>
+      </div>
+      <div class="cart-scroll" id="cartScroll"></div>
+      <div class="cart-foot" id="cartFoot" hidden></div>
+    </aside>
+  </main>
+
+  <div class="backdrop" id="backdrop"></div>
+  <button class="cart-bar" id="cartBar"><span><span id="barCount"></span><small>Taxes calculated at checkout</small></span><span class="go">View cart →</span></button>
+
+  <dialog class="sheet detail" id="detail"></dialog>
+
+  <footer class="site">
+    <div class="in">
+      <div>
+        <div class="big">DOWN TOWN</div>
+        Fried chicken, fast food &amp; desserts in the heart of Kayalpattinam.
+        <small>Prices exclusive of GST. Pictures are for illustration only; actual product may vary. <a href="/credits">Photo credits</a></small>
+      </div>
+      <div><h4>Visit</h4>Souk, Customs Rd, Odakkarai<br>Kayalpattinam, Tamil Nadu 628204<br>Opens daily at 5:30 PM</div>
+      <div><h4>Contact</h4><a href="tel:+919381818171">093818 18171</a><br><a href="https://www.google.com/maps/search/?api=1&query=Down+Town+Kayalpattinam" target="_blank" rel="noopener">Directions on Google Maps →</a><br><a href="/track">Your orders</a></div>
+    </div>
+  </footer>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

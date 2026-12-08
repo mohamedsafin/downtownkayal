@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Photo credits · Down Town Kayalpattinam</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="topbar scrolled"><div class="topbar-in">
+    <a class="logo" href="/"><span class="logo-mark">DOWN<br>TOWN</span><span class="logo-text"><b>DOWN TOWN</b><span>Kayalpattinam</span></span></a>
+    <div class="spacer"></div><a class="btn btn-outline track-btn" href="/">← Menu</a>
+  </div></header>
+  <main class="credits">
+    <span class="eyebrow">Thank you</span>
+    <h1 class="h-serif" style="margin-bottom:8px">Photo credits</h1>
+    <p class="muted" style="font-weight:600">Menu photos are illustrative and come from Wikimedia Commons under the licences listed below.</p>
+    <table><thead><tr><th></th><th>Dish</th><th>Photo</th><th>Author</th><th>Licence</th></tr></thead><tbody id="rows"></tbody></table>
+  </main>
+  <script type="module">
+    import { esc } from '/common.js';
+    const list = await fetch('/img/menu/credits.json').then((r) => r.json());
+    const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    document.getElementById('rows').innerHTML = list.map((c) => `<tr>
+      <td><img src="/img/menu/${slug(c.item)}.jpg" alt="" loading="lazy"></td><td><b>${esc(c.item)}</b></td>
+      <td><a href="${esc(c.source)}" target="_blank" rel="noopener">${esc(c.title)}</a></td>
+      <td>${esc(c.artist)}</td><td>${esc(c.license)}</td></tr>`).join('');
+  </script>
+</body>
+</html>

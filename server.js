@@ -1,0 +1,391 @@
+import express from 'express';
+import crypto from 'node:crypto';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import QRCode from 'qrcode';
+import { db, getSettings, setSettings, getMenu, getItem, rowToOrder } from './db.js';
+
+try { process.loadEnvFile(); } catch { /* no .env file — use defaults */ }
+
+const PORT = Number(process.env.PORT) || 3000;
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'downtown123';
+const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+const RZP_KEY = process.env.RAZORPAY_KEY_ID || '';
+const RZP_SECRET = process.env.RAZORPAY_KEY_SECRET || '';
+const RAZORPAY = Boolean(RZP_KEY && RZP_SECRET);
+const STORE = {
+  name: 'Down Town',
+  city: 'Kayalpattinam',
+  phone: process.env.STORE_PHONE || '+919381818171',
+  address: 'Souk, Customs Rd, Odakkarai, Kayalpattinam, Tamil Nadu 628204',
+  hours: 'Opens 5:30 PM',
+};
+
+if (!process.env.ADMIN_PASSWORD) console.warn('⚠  ADMIN_PASSWORD not set — using default "downtown123". Set it in .env before going live.');
+if (!RAZORPAY) console.warn('⚠  Razorpay keys not set — online payment runs in DEMO mode.');
+
+const ACTIVE = ['new', 'preparing', 'ready', 'out_for_delivery'];
+const FLOW = {
+  new: ['preparing', 'cancelled'],
+  preparing: ['ready', 'cancelled'],
+  ready: ['out_for_delivery', 'completed', 'cancelled'],
+  out_for_delivery: ['completed', 'cancelled'],
+};
+
+const app = express();
+app.disable('x-powered-by');
+// Behind a hosting proxy (Render etc.) read the real visitor IP, so rate limits apply per customer
+if (process.env.RENDER || process.env.TRUST_PROXY) app.set('trust proxy', 1);
+app.use(express.json({ limit: '50kb' }));
+const pub = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public');
+app.use(express.static(pub, { extensions: ['html'] }));
+
+const fail = (res, code, msg) => res.status(code).json({ error: msg });
+
+// ---------- realtime (Server-Sent Events) for the admin panel ----------
+const streams = new Set();
+function broadcast(event, data) {
+  const msg = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+  for (const res of streams) res.write(msg);
+}
+const getOrderById = (id) => rowToOrder(db.prepare('SELECT * FROM orders WHERE id = ?').get(id));
+const getOrderByToken = (t) => rowToOrder(db.prepare('SELECT * FROM orders WHERE token = ?').get(t));
+
+// ---------- public API ----------
+app.get('/api/menu', (_req, res) => {
+  res.json({ store: STORE, settings: getSettings(), payments: { online: true, demo: !RAZORPAY }, menu: getMenu() });
+});
+
+const hits = new Map();
+function rateLimit(req, res, next) {
+  const now = Date.now(), key = req.ip;
+  const list = (hits.get(key) || []).filter((t) => now - t < 10 * 60_000);
+  if (list.length >= 15) return fail(res, 429, 'Too many orders from this device. Please call us.');
+  list.push(now); hits.set(key, list); next();
+}
+
+const clean = (v, max) => String(v ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, max);
+
+app.post('/api/orders', rateLimit, (req, res) => {
+  const s = getSettings();
+  if (!s.is_open) return fail(res, 400, 'Sorry, we are not taking orders right now.');
+  const b = req.body || {};
+  const type = b.type;
+  if (!['delivery', 'takeaway', 'dinein'].includes(type)) return fail(res, 400, 'Choose delivery, takeaway or dine-in.');
+  if (type === 'delivery' && !s.delivery_enabled) return fail(res, 400, 'Delivery is paused right now. Try takeaway.');
+
+  const name = clean(b.name, 60);
+  const phone = String(b.phone ?? '').replace(/\D/g, '').replace(/^(91)(?=\d{10}$)/, '');
+  const address = clean(b.address, 300);
+  const table = clean(b.table, 10);
+  const notes = clean(b.notes, 300);
+  if (!name) return fail(res, 400, 'Please enter your name.');
+  if (!/^[6-9]\d{9}$/.test(phone)) return fail(res, 400, 'Please enter a valid 10-digit mobile number.');
+  if (type === 'delivery' && address.length < 10) return fail(res, 400, 'Please enter your full delivery address.');
+  if (type === 'dinein' && !table) return fail(res, 400, 'Please enter your table number.');
+
+  if (!Array.isArray(b.items) || b.items.length === 0 || b.items.length > 60) return fail(res, 400, 'Your cart is empty.');
+  const lines = [];
+  for (const it of b.items) {
+    const item = getItem(Number(it.id));
+    const v = item?.variants[Number(it.v) || 0];
+    const qty = Math.floor(Number(it.qty));
+    if (!item || !v) return fail(res, 400, 'Some items in your cart are no longer on the menu. Please refresh.');
+    if (!item.available) return fail(res, 400, `${item.name} is sold out right now.`);
+    if (!(qty >= 1 && qty <= 30)) return fail(res, 400, 'Invalid quantity.');
+    lines.push({ id: item.id, name: item.name, variant: v.label, veg: item.veg, price: v.price * 100, qty });
+  }
+  const subtotal = lines.reduce((a, l) => a + l.price * l.qty, 0);
+  if (type === 'delivery' && subtotal < s.min_delivery_order * 100)
+    return fail(res, 400, `Minimum order for delivery is ₹${s.min_delivery_order}.`);
+  const delivery_fee = type === 'delivery' && subtotal < s.free_delivery_above * 100 ? s.delivery_fee * 100 : 0;
+  const gst = Math.round((subtotal * s.gst_percent) / 100);
+  const total = subtotal + gst + delivery_fee;
+
+  const payment_method = b.payment === 'online' ? 'online' : b.payment === 'upi' && s.upi_id ? 'upi' : 'cash';
+  const now = Date.now();
+  const token = crypto.randomBytes(12).toString('base64url');
+  const r = db.prepare(`INSERT INTO orders (token, type, table_no, name, phone, address, notes, items, subtotal, gst, delivery_fee, total,
+      payment_method, payment_status, status, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+    .run(token, type, type === 'dinein' ? table : null, name, phone, type === 'delivery' ? address : null, notes || null,
+      JSON.stringify(lines), subtotal, gst, delivery_fee, total, payment_method, 'unpaid',
+      payment_method === 'cash' ? 'new' : 'pending_payment', now, now);
+  const order = getOrderById(r.lastInsertRowid);
+  if (order.status === 'new') broadcast('order', order);
+  res.json({ token, code: order.code, status: order.status });
+});
+
+// Customer-facing view of an order (no internal ids)
+function publicOrder(o) {
+  const { id, rzp_order_id, rzp_payment_id, phone, ...rest } = o;
+  return { ...rest, phone: phone ? `••••••${phone.slice(-4)}` : null };
+}
+
+app.get('/api/orders/:token', (req, res) => {
+  const o = getOrderByToken(req.params.token);
+  if (!o) return fail(res, 404, 'Order not found');
+  const s = getSettings();
+  const upi = o.payment_method === 'upi' && o.status === 'pending_payment' && s.upi_id
+    ? { id: s.upi_id, name: s.upi_name, link: upiLink(o, s) } : null;
+  res.json({ order: publicOrder(o), store: STORE, upi });
+});
+
+// ---- Direct UPI (GPay / PhonePe / Paytm to the shop's own UPI ID) ----
+// The amount is pre-filled, but UPI gives no confirmation back to us, so staff verify it in their UPI app.
+function upiLink(o, s) {
+  const q = new URLSearchParams({ pa: s.upi_id, pn: s.upi_name, am: (o.total / 100).toFixed(2), cu: 'INR', tn: `Down Town order ${o.code}` });
+  return `upi://pay?${q.toString().replace(/\+/g, '%20').replace(/%40/g, '@')}`;
+}
+
+app.get('/api/orders/:token/upi-qr.svg', async (req, res) => {
+  const o = getOrderByToken(req.params.token);
+  const s = getSettings();
+  if (!o || o.payment_method !== 'upi' || !s.upi_id) return res.status(404).end();
+  const svg = await QRCode.toString(upiLink(o, s), { type: 'svg', margin: 1, errorCorrectionLevel: 'M', color: { dark: '#17110f', light: '#ffffff' } });
+  res.type('image/svg+xml').set('Cache-Control', 'no-store').send(svg);
+});
+
+// Customer says "I've paid" → order goes to the kitchen, marked UNPAID until staff verify it
+app.post('/api/orders/:token/upi-done', (req, res) => {
+  const o = getOrderByToken(req.params.token);
+  if (!o || o.payment_method !== 'upi' || o.status !== 'pending_payment') return fail(res, 400, 'Not possible for this order');
+  const ref = String(req.body?.ref || '').replace(/\s/g, '');
+  if (ref && !/^\d{12}$/.test(ref)) return fail(res, 400, 'The UPI transaction ID (UTR) is the 12-digit number shown in your payment app.');
+  const now = Date.now();
+  db.prepare(`UPDATE orders SET status = 'new', upi_ref = ?, created_at = ?, updated_at = ? WHERE id = ?`).run(ref || null, now, now, o.id);
+  broadcast('order', getOrderById(o.id));
+  res.json({ ok: true });
+});
+
+// Start (or resume) online payment for a pending order
+app.post('/api/orders/:token/pay', async (req, res) => {
+  const o = getOrderByToken(req.params.token);
+  if (!o) return fail(res, 404, 'Order not found');
+  if (o.status !== 'pending_payment') return fail(res, 400, 'This order does not need payment.');
+  if (!RAZORPAY) return res.json({ mode: 'demo', amount: o.total, code: o.code });
+  try {
+    let rzpId = o.rzp_order_id;
+    if (!rzpId) {
+      const r = await fetch('https://api.razorpay.com/v1/orders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Basic ' + Buffer.from(`${RZP_KEY}:${RZP_SECRET}`).toString('base64') },
+        body: JSON.stringify({ amount: o.total, currency: 'INR', receipt: o.code, notes: { order: o.code } }),
+      });
+      const data = await r.json();
+      if (!r.ok) throw new Error(data?.error?.description || 'Razorpay error');
+      rzpId = data.id;
+      db.prepare('UPDATE orders SET rzp_order_id = ? WHERE id = ?').run(rzpId, o.id);
+    }
+    res.json({ mode: 'razorpay', key: RZP_KEY, order_id: rzpId, amount: o.total, code: o.code, name: o.name, phone: o.phone });
+  } catch (e) {
+    console.error('Razorpay order create failed:', e.message);
+    fail(res, 502, 'Could not start online payment. Please try again or pay at the counter.');
+  }
+});
+
+function markPaid(o, paymentId) {
+  const now = Date.now();
+  db.prepare(`UPDATE orders SET payment_status = 'paid', status = 'new', rzp_payment_id = ?, created_at = ?, updated_at = ? WHERE id = ?`)
+    .run(paymentId, now, now, o.id);
+  const updated = getOrderById(o.id);
+  broadcast('order', updated);
+  return updated;
+}
+
+app.post('/api/orders/:token/verify', (req, res) => {
+  const o = getOrderByToken(req.params.token);
+  if (!o) return fail(res, 404, 'Order not found');
+  if (o.payment_status === 'paid') return res.json({ ok: true });
+  if (!RAZORPAY) return fail(res, 400, 'Online payments not configured.');
+  const { razorpay_payment_id: pid, razorpay_order_id: oid, razorpay_signature: sig } = req.body || {};
+  if (!pid || !sig || oid !== o.rzp_order_id) return fail(res, 400, 'Payment details missing.');
+  const expected = crypto.createHmac('sha256', RZP_SECRET).update(`${oid}|${pid}`).digest('hex');
+  if (expected.length !== String(sig).length || !crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(String(sig))))
+    return fail(res, 400, 'Payment verification failed.');
+  markPaid(o, pid);
+  res.json({ ok: true });
+});
+
+// Demo payment (only when Razorpay keys are not configured)
+app.post('/api/orders/:token/demo-pay', (req, res) => {
+  if (RAZORPAY) return fail(res, 404, 'Not available');
+  const o = getOrderByToken(req.params.token);
+  if (!o || o.status !== 'pending_payment') return fail(res, 400, 'Nothing to pay');
+  markPaid(o, 'demo_' + crypto.randomBytes(6).toString('hex'));
+  res.json({ ok: true });
+});
+
+// Customer gave up on online payment → switch to cash / pay at counter
+app.post('/api/orders/:token/pay-cash', (req, res) => {
+  const o = getOrderByToken(req.params.token);
+  if (!o || o.status !== 'pending_payment') return fail(res, 400, 'Not possible for this order');
+  const now = Date.now();
+  db.prepare(`UPDATE orders SET payment_method = 'cash', status = 'new', created_at = ?, updated_at = ? WHERE id = ?`).run(now, now, o.id);
+  broadcast('order', getOrderById(o.id));
+  res.json({ ok: true });
+});
+
+// ---------- admin auth ----------
+const sign = (v) => crypto.createHmac('sha256', SESSION_SECRET).update(v).digest('base64url');
+function readCookie(req, name) {
+  const m = (req.headers.cookie || '').match(new RegExp('(?:^|; )' + name + '=([^;]*)'));
+  return m ? decodeURIComponent(m[1]) : null;
+}
+function isAdmin(req) {
+  const t = readCookie(req, 'dt_admin');
+  if (!t) return false;
+  const [exp, sig] = t.split('.');
+  return sig && sig === sign(exp) && Number(exp) > Date.now();
+}
+function requireAdmin(req, res, next) {
+  isAdmin(req) ? next() : fail(res, 401, 'Please log in');
+}
+
+const loginFails = new Map();
+app.post('/api/admin/login', (req, res) => {
+  const f = loginFails.get(req.ip) || { n: 0, until: 0 };
+  if (f.until > Date.now()) return fail(res, 429, 'Too many attempts. Wait a minute.');
+  const pw = String(req.body?.password ?? '');
+  const ok = pw.length === ADMIN_PASSWORD.length && crypto.timingSafeEqual(Buffer.from(pw), Buffer.from(ADMIN_PASSWORD));
+  if (!ok) {
+    f.n += 1; if (f.n >= 5) { f.until = Date.now() + 60_000; f.n = 0; }
+    loginFails.set(req.ip, f);
+    return fail(res, 401, 'Wrong password');
+  }
+  loginFails.delete(req.ip);
+  const exp = String(Date.now() + 14 * 24 * 3600_000);
+  const secure = req.secure || req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
+  res.setHeader('Set-Cookie', `dt_admin=${exp}.${sign(exp)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${14 * 24 * 3600}${secure}`);
+  res.json({ ok: true });
+});
+app.post('/api/admin/logout', (_req, res) => {
+  res.setHeader('Set-Cookie', 'dt_admin=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0');
+  res.json({ ok: true });
+});
+app.get('/api/admin/me', (req, res) => res.json({ admin: isAdmin(req) }));
+
+// ---------- admin API ----------
+app.use('/api/admin', requireAdmin);
+
+app.get('/api/admin/stream', (req, res) => {
+  res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
+  res.write('retry: 3000\n\n');
+  streams.add(res);
+  const ping = setInterval(() => res.write(': ping\n\n'), 25_000);
+  req.on('close', () => { clearInterval(ping); streams.delete(res); });
+});
+
+// Start of "today" in India time (UTC+5:30)
+function istDayStart(offsetDays = 0) {
+  const IST = 5.5 * 3600_000;
+  const d = new Date(Date.now() + IST);
+  d.setUTCHours(0, 0, 0, 0);
+  return d.getTime() - IST - offsetDays * 24 * 3600_000;
+}
+
+app.get('/api/admin/orders', (req, res) => {
+  const scope = req.query.scope;
+  let rows;
+  if (scope === 'active') {
+    rows = db.prepare(`SELECT * FROM orders WHERE status IN (${ACTIVE.map(() => '?').join(',')}) ORDER BY created_at`).all(...ACTIVE);
+  } else {
+    const days = Math.min(Math.max(Number(req.query.days) || 0, 0), 90);
+    rows = db.prepare(`SELECT * FROM orders WHERE created_at >= ? AND status != 'pending_payment' ORDER BY created_at DESC LIMIT 500`)
+      .all(istDayStart(days));
+  }
+  res.json({ orders: rows.map(rowToOrder) });
+});
+
+app.get('/api/admin/stats', (_req, res) => {
+  const q = db.prepare(`SELECT COUNT(*) AS orders, COALESCE(SUM(total),0) AS revenue,
+      COALESCE(SUM(CASE WHEN payment_method IN ('online','upi') AND payment_status='paid' THEN total ELSE 0 END),0) AS online,
+      COALESCE(SUM(CASE WHEN type='delivery' THEN 1 ELSE 0 END),0) AS delivery,
+      COALESCE(SUM(CASE WHEN type='takeaway' THEN 1 ELSE 0 END),0) AS takeaway,
+      COALESCE(SUM(CASE WHEN type='dinein' THEN 1 ELSE 0 END),0) AS dinein
+    FROM orders WHERE created_at >= ? AND status NOT IN ('pending_payment','cancelled')`).get(istDayStart());
+  const top = db.prepare(`SELECT json_extract(j.value,'$.name') AS item, SUM(json_extract(j.value,'$.qty')) AS qty
+    FROM orders, json_each(orders.items) j WHERE created_at >= ? AND status NOT IN ('pending_payment','cancelled')
+    GROUP BY item ORDER BY qty DESC LIMIT 5`).all(istDayStart());
+  res.json({ ...q, top });
+});
+
+app.patch('/api/admin/orders/:id', (req, res) => {
+  const o = getOrderById(req.params.id);
+  if (!o) return fail(res, 404, 'Order not found');
+  const { status, paid } = req.body || {};
+  const now = Date.now();
+  if (status) {
+    if (!(FLOW[o.status] || []).includes(status)) return fail(res, 400, `Cannot move order from ${o.status} to ${status}`);
+    if (status === 'out_for_delivery' && o.type !== 'delivery') return fail(res, 400, 'Not a delivery order');
+    db.prepare('UPDATE orders SET status = ?, updated_at = ? WHERE id = ?').run(status, now, o.id);
+    if (status === 'completed' && o.payment_method === 'cash')
+      db.prepare(`UPDATE orders SET payment_status = 'paid' WHERE id = ?`).run(o.id);
+  }
+  if (paid === true) db.prepare(`UPDATE orders SET payment_status = 'paid', updated_at = ? WHERE id = ?`).run(now, o.id);
+  const updated = getOrderById(o.id);
+  broadcast('order', updated);
+  res.json({ order: updated });
+});
+
+app.get('/api/admin/menu', (_req, res) => res.json({ menu: getMenu() }));
+
+function parseVariants(v) {
+  if (!Array.isArray(v) || v.length < 1 || v.length > 6) return null;
+  const out = v.map((x) => ({ label: clean(x.label, 20), price: Math.round(Number(x.price)) }));
+  return out.every((x) => x.price > 0 && x.price < 100000) ? out : null;
+}
+
+app.patch('/api/admin/items/:id', (req, res) => {
+  const item = getItem(Number(req.params.id));
+  if (!item) return fail(res, 404, 'Item not found');
+  const b = req.body || {};
+  const name = b.name !== undefined ? clean(b.name, 60) : item.name;
+  const variants = b.variants !== undefined ? parseVariants(b.variants) : item.variants;
+  if (!name || !variants) return fail(res, 400, 'Invalid name or prices');
+  const available = b.available !== undefined ? !!b.available : item.available;
+  const veg = b.veg !== undefined ? !!b.veg : item.veg;
+  const image = b.image !== undefined ? (clean(b.image, 500) || null) : item.image;
+  const tag = b.tag !== undefined ? (clean(b.tag, 20) || null) : item.tag;
+  const description = b.description !== undefined ? (clean(b.description, 240) || null) : item.description;
+  db.prepare('UPDATE items SET name=?, variants=?, available=?, veg=?, image=?, tag=?, description=? WHERE id=?')
+    .run(name, JSON.stringify(variants), available ? 1 : 0, veg ? 1 : 0, image, tag, description, item.id);
+  broadcast('menu', {});
+  res.json({ item: getItem(item.id) });
+});
+
+app.post('/api/admin/items', (req, res) => {
+  const b = req.body || {};
+  const name = clean(b.name, 60);
+  const variants = parseVariants(b.variants);
+  const cat = db.prepare('SELECT id FROM categories WHERE id = ?').get(String(b.category_id));
+  if (!name || !variants || !cat) return fail(res, 400, 'Name, category and price are required');
+  const r = db.prepare('INSERT INTO items (category_id, name, veg, variants, tag, description, sort) VALUES (?,?,?,?,?,?, (SELECT COALESCE(MAX(sort),0)+1 FROM items))')
+    .run(cat.id, name, b.veg ? 1 : 0, JSON.stringify(variants), clean(b.tag, 20) || null, clean(b.description, 240) || null);
+  broadcast('menu', {});
+  res.json({ item: getItem(Number(r.lastInsertRowid)) });
+});
+
+app.delete('/api/admin/items/:id', (req, res) => {
+  db.prepare('DELETE FROM items WHERE id = ?').run(Number(req.params.id));
+  broadcast('menu', {});
+  res.json({ ok: true });
+});
+
+app.get('/api/admin/settings', (_req, res) => res.json({ settings: getSettings(), razorpay: RAZORPAY }));
+app.put('/api/admin/settings', (req, res) => {
+  const b = { ...(req.body || {}) };
+  if ('upi_id' in b) {
+    b.upi_id = String(b.upi_id || '').trim().toLowerCase();
+    if (b.upi_id && !/^[a-z0-9._-]{2,256}@[a-z]{2,64}$/.test(b.upi_id)) return fail(res, 400, 'That does not look like a UPI ID (example: downtown@okaxis).');
+  }
+  if ('upi_name' in b) b.upi_name = String(b.upi_name || '').trim().slice(0, 50);
+  setSettings(b);
+  const s = getSettings();
+  broadcast('settings', s);
+  res.json({ settings: s });
+});
+
+app.listen(PORT, () => {
+  console.log(`\n  Down Town ordering  →  http://localhost:${PORT}`);
+  console.log(`  Admin panel         →  http://localhost:${PORT}/admin\n`);
+});

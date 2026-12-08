@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Down Town · Admin</title>
+  <meta name="robots" content="noindex">
+  <meta name="theme-color" content="#1c1514">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%231c1514'/><text x='50' y='68' font-size='54' text-anchor='middle' fill='%23d7262e' font-family='Impact,sans-serif'>DT</text></svg>">
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/admin/admin.css">
+</head>
+<body class="admin">
+  <!-- login -->
+  <section class="login" id="login" hidden>
+    <form class="login-card" id="loginForm">
+      <span class="logo-mark big">DOWN<br>TOWN</span>
+      <h1>Kitchen &amp; Admin</h1>
+      <p class="muted">Sign in to receive orders.</p>
+      <label class="field"><span>Password</span><input type="password" id="pw" autocomplete="current-password" required></label>
+      <button class="btn btn-primary btn-block">Sign in</button>
+      <p class="err" id="loginErr"></p>
+    </form>
+  </section>
+
+  <!-- app -->
+  <div id="app" hidden>
+    <header class="a-top">
+      <div class="a-brand"><span class="logo-mark">DOWN<br>TOWN</span><b>Admin</b></div>
+      <nav class="a-tabs" id="tabs">
+        <button data-tab="live" class="active">Live orders <span class="badge" id="liveBadge">0</span></button>
+        <button data-tab="history">Sales</button>
+        <button data-tab="menu">Menu</button>
+        <button data-tab="settings">Settings</button>
+      </nav>
+      <div class="a-right">
+        <span class="conn" id="conn" title="Live connection"></span>
+        <label class="switch" title="Accepting orders"><input type="checkbox" id="openSwitch"><span></span><em id="openLabel">Open</em></label>
+        <button class="a-icon" id="soundBtn" title="Order alert sound">🔔</button>
+        <button class="a-icon" id="logoutBtn" title="Log out">⎋</button>
+      </div>
+    </header>
+
+    <div class="sound-banner" id="soundBanner" hidden>🔔 Tap here to turn on the new-order alert sound</div>
+
+    <main class="a-main">
+      <section data-view="live">
+        <div class="board">
+          <div class="col col-new"><h2>New <span id="cNew">0</span></h2><div class="col-body" id="colNew"></div></div>
+          <div class="col col-kitchen"><h2>In kitchen <span id="cKitchen">0</span></h2><div class="col-body" id="colKitchen"></div></div>
+          <div class="col col-ready"><h2>Ready / Out <span id="cReady">0</span></h2><div class="col-body" id="colReady"></div></div>
+        </div>
+      </section>
+
+      <section data-view="history" hidden>
+        <div class="stats" id="stats"></div>
+        <div class="a-card">
+          <div class="a-card-head">
+            <h3>Orders</h3>
+            <div class="seg small" id="range">
+              <button data-days="0" class="active">Today</button><button data-days="6">7 days</button><button data-days="29">30 days</button>
+            </div>
+          </div>
+          <div class="table-wrap"><table class="orders-table" id="ordersTable"></table></div>
+        </div>
+      </section>
+
+      <section data-view="menu" hidden>
+        <div class="a-card">
+          <div class="a-card-head"><h3>Add a new item</h3></div>
+          <form class="add-item" id="addItem">
+            <select id="niCat" required></select>
+            <input id="niName" placeholder="Item name" required maxlength="60">
+            <input id="niPrice" placeholder="Price ₹ (e.g. 90  or  1 pc=110, 2 pcs=180)" required>
+            <label class="chk"><input type="checkbox" id="niVeg" checked> Veg</label>
+            <button class="btn btn-primary">Add item</button>
+          </form>
+        </div>
+        <div id="menuEditor"></div>
+      </section>
+
+      <section data-view="settings" hidden>
+        <div class="settings-grid">
+          <div class="a-card">
+            <h3>Store</h3>
+            <label class="row-switch"><span><b>Accepting orders</b><small>Turn off when closed or too busy</small></span><label class="switch"><input type="checkbox" data-set="is_open"><span></span></label></label>
+            <label class="row-switch"><span><b>Home delivery</b><small>Turn off if no rider is available</small></span><label class="switch"><input type="checkbox" data-set="delivery_enabled"><span></span></label></label>
+            <div class="form-2">
+              <label class="field"><span>Delivery fee (₹)</span><input type="number" min="0" data-set="delivery_fee"></label>
+              <label class="field"><span>Free delivery above (₹)</span><input type="number" min="0" data-set="free_delivery_above"></label>
+              <label class="field"><span>Minimum delivery order (₹)</span><input type="number" min="0" data-set="min_delivery_order"></label>
+              <label class="field"><span>GST %</span><input type="number" min="0" max="28" step="0.5" data-set="gst_percent"></label>
+            </div>
+            <button class="btn btn-primary" id="saveSettings">Save settings</button>
+          </div>
+          <div class="a-card">
+            <h3>GPay / UPI (direct to your account)</h3>
+            <p class="muted">Customers pay your UPI ID from GPay, PhonePe or Paytm. No fees, but check the money arrived in your UPI app, then press <b>₹ Paid</b> on the order.</p>
+            <div class="form-2">
+              <label class="field"><span>Your UPI ID</span><input data-set="upi_id" data-text placeholder="downtown@okaxis" autocomplete="off"></label>
+              <label class="field"><span>Name shown to customer</span><input data-set="upi_name" data-text maxlength="50"></label>
+            </div>
+            <button class="btn btn-primary" id="saveUpi">Save UPI</button>
+            <h3 style="margin-top:22px">Online payments (Razorpay)</h3>
+            <p id="rzpStatus"></p>
+            <h3 style="margin-top:22px">Table QR codes</h3>
+            <p class="muted">Print one QR per table. Customers scan it and their table number is filled in automatically.</p>
+            <div class="form-2"><label class="field"><span>Number of tables</span><input type="number" id="tables" min="1" max="60" value="10"></label></div>
+            <div class="table-links" id="tableLinks"></div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script type="module" src="/admin/admin.js"></script>
+</body>
+</html>
