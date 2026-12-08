@@ -248,7 +248,7 @@ img { display: block; max-width: 100%; }
 @keyframes rise { from { transform: translateY(30px); opacity: 0; } }
 
 @media (max-width: 1099px) {
-  .cart { position: fixed; left: 0; right: 0; bottom: 0; top: auto; z-index: 50; max-height: 92vh; border-radius: 28px 28px 0 0; transform: translateY(105%); transition: transform .35s var(--ease); }
+  .cart { position: fixed; left: 0; right: 0; bottom: 0; top: auto; z-index: 50; max-height: 92vh; max-height: 92dvh; border-radius: 28px 28px 0 0; transform: translateY(105%); transition: transform .35s var(--ease); }
   body.cart-open .cart { transform: none; }
   body.cart-open .backdrop { opacity: 1; pointer-events: auto; }
   body.cart-open { overflow: hidden; }
@@ -393,3 +393,46 @@ footer.site small { display: block; margin-top: 16px; font-size: 12px; color: rg
 .btn-dark { background: var(--ink); color: #fff; }
 .btn-dark:hover { background: #2a201c; }
 .btn-dark:disabled { opacity: .5; }
+
+/* ---------- phone polish ---------- */
+.bill-note { display: none; }
+@media (max-width: 640px) {
+  /* shorter hero so the menu is one swipe away */
+  .hero-copy { padding: 26px 22px 18px; }
+  .kicker { font-size: 10px; letter-spacing: 2.5px; }
+  .hero h1 { font-size: 44px; margin: 12px 0 12px; }
+  .hero p.lead { font-size: 14.5px; line-height: 1.55; }
+  .hero-cta { margin-top: 18px; gap: 8px; flex-wrap: nowrap; }
+  .hero-cta .btn { padding: 12px 16px; font-size: 14px; }
+  .hero-cta .btn-primary { flex: 1; }
+  .sm-hide { display: none; }
+  .hero-meta { display: grid; grid-template-columns: auto 1fr auto; gap: 12px; margin-top: 18px; font-size: 11.5px; }
+  .hero-meta b { font-size: 13px; }
+  .collage { height: 190px; margin-bottom: 92px; }
+  .collage .price-tag { top: 10px; left: 14px; padding: 8px 12px; }
+  .collage .price-tag b { font-size: 18px; }
+
+  /* topbar: make room for "Track order" */
+  .topbar-in:has(#trackBtn:not([hidden])) .status-pill { display: none; }
+  .track-btn { padding: 8px 12px; font-size: 12.5px; }
+
+  /* dish details open as a bottom sheet, within thumb reach */
+  dialog.sheet { width: 100%; max-width: 100%; margin: auto 0 0; border-radius: 26px 26px 0 0; padding-bottom: env(safe-area-inset-bottom); }
+  dialog.sheet[open] { animation: slideup .32s var(--ease); }
+  .detail { max-height: 92dvh; }
+  .detail-scroll { max-height: calc(92dvh - 92px); }
+  .detail-photo { aspect-ratio: 16 / 10; }
+  .detail-info { padding: 18px 20px 6px; }
+  .detail-info h2 { font-size: 26px; }
+  .detail-foot { padding: 14px 16px 16px; }
+
+  /* compact checkout footer leaves room for the keyboard */
+  .cart-foot { padding: 12px 18px calc(14px + env(safe-area-inset-bottom)); }
+  .cart-foot .bill > div:not(.total) { display: none; }
+  .cart-foot .bill .total { border: 0; margin: 0; padding-top: 0; font-size: 17px; }
+  .bill-note { display: block; margin: 0; font-size: 12px; font-weight: 600; color: var(--muted); }
+  .place-btn { margin-top: 10px; padding: 15px 20px; }
+  .cart:has(.field input:focus, .field textarea:focus) .cart-foot { display: none; }
+  .cart-bar { bottom: calc(12px + env(safe-area-inset-bottom)); }
+}
+@keyframes slideup { from { transform: translateY(100%); } }

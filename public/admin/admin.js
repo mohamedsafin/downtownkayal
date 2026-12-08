@@ -200,14 +200,14 @@ async function loadHistory() {
     <div class="stat top"><small>Top items today</small>${s.top.length ? `<ol>${s.top.map((t) => `<li>${esc(t.item)} <span>× ${t.qty}</span></li>`).join('')}</ol>` : '<span>No sales yet</span>'}</div>`;
   $('#ordersTable').innerHTML = `<thead><tr><th>Order</th><th>Time</th><th>Customer</th><th>Type</th><th>Items</th><th>Total</th><th>Payment</th><th>Status</th></tr></thead>
     <tbody>${list.map((o) => `<tr>
-      <td><b>#${esc(o.code)}</b></td>
-      <td>${new Date(o.created_at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</td>
-      <td>${esc(o.name)}<br><span class="muted">${esc(o.phone)}</span></td>
-      <td>${typeName[o.type]}${o.table_no ? ' T' + esc(o.table_no) : ''}</td>
-      <td class="items">${o.items.map((l) => `${l.qty}× ${esc(l.name)}${l.variant ? ` (${esc(l.variant)})` : ''}`).join(', ')}</td>
-      <td><b>${money(o.total)}</b></td>
-      <td>${{ online: 'Online', upi: 'UPI' }[o.payment_method] || 'Cash'} <span class="paid-badge ${o.payment_status === 'paid' ? '' : 'unpaid'}">${o.payment_status}</span></td>
-      <td><span class="st ${o.status}">${o.status.replace(/_/g, ' ')}</span></td></tr>`).join('') || '<tr><td colspan="8" class="muted">No orders in this period.</td></tr>'}</tbody>`;
+      <td data-l="Order"><b>#${esc(o.code)}</b></td>
+      <td data-l="Time">${new Date(o.created_at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</td>
+      <td data-l="Customer">${esc(o.name)}<br><span class="muted">${esc(o.phone)}</span></td>
+      <td data-l="Type">${typeName[o.type]}${o.table_no ? ' T' + esc(o.table_no) : ''}</td>
+      <td class="items" data-l="Items">${o.items.map((l) => `${l.qty}× ${esc(l.name)}${l.variant ? ` (${esc(l.variant)})` : ''}`).join(', ')}</td>
+      <td data-l="Total"><b>${money(o.total)}</b></td>
+      <td data-l="Payment">${{ online: 'Online', upi: 'UPI' }[o.payment_method] || 'Cash'} <span class="paid-badge ${o.payment_status === 'paid' ? '' : 'unpaid'}">${o.payment_status}</span></td>
+      <td data-l="Status"><span class="st ${o.status}">${o.status.replace(/_/g, ' ')}</span></td></tr>`).join('') || '<tr><td colspan="8" class="muted">No orders in this period.</td></tr>'}</tbody>`;
 }
 
 // ---------------- menu editor ----------------

@@ -260,6 +260,7 @@ function renderCart() {
       <div><span>GST (${s.gst_percent}%)</span><span>${money(b.gst)}</span></div>
       <div class="total"><span>To pay</span><span>${money(b.total)}</span></div>
     </div>
+    <p class="bill-note">Items ${money(b.subtotal)}${state.type === 'delivery' ? ` + delivery ${b.delivery ? money(b.delivery) : 'FREE'}` : ''} + GST ${money(b.gst)}</p>
     ${hint ? `<p class="hint">${hint}</p>` : ''}
     ${!s.is_open ? `<p class="hint">We're closed right now. Ordering opens at 5:30 PM.</p>` : ''}
     <button class="btn btn-primary btn-block place-btn" id="placeBtn" ${blocked ? 'disabled' : ''}>
@@ -294,8 +295,8 @@ function buildCheckout() {
       <button data-type="dinein">🍽️ Dine-in</button>
     </div>`}
     <div class="block-title">Your details</div>
-    <label class="field"><span>Name</span><input id="fName" autocomplete="name" maxlength="60" value="${esc(customer.name)}"></label>
-    <label class="field"><span>Mobile number</span><div class="phone-wrap"><b>+91</b><input id="fPhone" inputmode="numeric" autocomplete="tel-national" maxlength="10" value="${esc(customer.phone)}" placeholder="10-digit number"></div></label>
+    <label class="field"><span>Name</span><input id="fName" autocomplete="name" autocapitalize="words" enterkeyhint="next" maxlength="60" value="${esc(customer.name)}"></label>
+    <label class="field"><span>Mobile number</span><div class="phone-wrap"><b>+91</b><input id="fPhone" type="tel" inputmode="numeric" enterkeyhint="next" autocomplete="tel-national" maxlength="10" value="${esc(customer.phone)}" placeholder="10-digit number"></div></label>
     <label class="field" data-for="delivery"><span>Delivery address</span><textarea id="fAddress" rows="2" maxlength="300" placeholder="House / street / landmark, Kayalpattinam">${esc(customer.address)}</textarea></label>
     <label class="field" data-for="dinein"><span>Table number</span><input id="fTable" inputmode="numeric" maxlength="10" value="${esc(TABLE)}" ${TABLE ? 'readonly' : ''} placeholder="Number on your table"></label>
     <label class="field"><span>Cooking notes (optional)</span><input id="fNotes" maxlength="300" placeholder="Less spicy, extra sauce…"></label>
