@@ -97,7 +97,7 @@ export const defaultSettings = {
   free_delivery_above: '499',
   min_delivery_order: '150',
   gst_percent: '5',
-  upi_id: '',
+  upi_id: 'sydmazeen64@oksbi',
   upi_name: 'Down Town Kayalpattinam',
 };
 

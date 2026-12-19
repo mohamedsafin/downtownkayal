@@ -3,6 +3,13 @@ import { $, esc, money, api, toast, recentOrders, payOnline } from './common.js'
 const token = new URLSearchParams(location.search).get('o');
 let timer, last = '';
 const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+const isAndroid = /Android/i.test(navigator.userAgent);
+// Link that opens Google Pay itself (not the "choose an app" list), with the amount filled in
+function gpayLink(upiLink) {
+  const q = upiLink.split('?')[1];
+  if (isAndroid) return `intent://pay?${q}#Intent;scheme=upi;package=com.google.android.apps.nbu.paisa.user;end`;
+  return `gpay://upi/pay?${q}`; // iPhone
+}
 const payName = { online: 'Online', upi: 'GPay / UPI' };
 
 const finalWord = { delivery: 'Delivered', takeaway: 'Picked up', dinein: 'Served' };
@@ -99,8 +106,9 @@ function render(o, store, upi) {
 
 function upiPanel(o, upi) {
   return `<div class="panel upi-pay">
-    ${isMobile ? `<a class="btn btn-primary btn-block upi-btn" href="${esc(upi.link)}"><span class="upi-mark">UPI</span> Pay ${money(o.total)} with GPay / UPI app</a>
-      <p class="muted upi-or">Opens GPay, PhonePe or Paytm with the amount filled in.</p>` : ''}
+    ${isMobile ? `<a class="btn btn-primary btn-block upi-btn" href="${esc(gpayLink(upi.link))}"><span class="upi-mark">G Pay</span> Pay ${money(o.total)} with Google Pay</a>
+      <a class="btn btn-ghost btn-block" href="${esc(upi.link)}">Use PhonePe, Paytm or another UPI app</a>
+      <p class="muted upi-or">Opens the app with the amount filled in. Come back here after paying.</p>` : ''}
     <div class="upi-qr ${isMobile ? 'small' : ''}">
       <img src="/api/orders/${encodeURIComponent(token)}/upi-qr.svg" alt="UPI QR code for ${money(o.total)}" width="220" height="220">
       <div><b>${isMobile ? 'Or scan from another phone' : 'Scan with GPay or any UPI app'}</b>
