@@ -51,6 +51,13 @@ function broadcast(event, data) {
 const getOrderById = (id) => rowToOrder(db.prepare('SELECT * FROM orders WHERE id = ?').get(id));
 const getOrderByToken = (t) => rowToOrder(db.prepare('SELECT * FROM orders WHERE token = ?').get(t));
 
+// Uploaded menu photos
+app.get('/img/u/:id', (req, res) => {
+  const p = db.prepare('SELECT mime, data FROM photos WHERE id = ?').get(Number(req.params.id));
+  if (!p) return res.status(404).end();
+  res.type(p.mime).set('Cache-Control', 'public, max-age=31536000, immutable').send(Buffer.from(p.data));
+});
+
 // ---------- public API ----------
 app.get('/api/menu', (_req, res) => {
   const s = getSettings();
@@ -364,6 +371,7 @@ app.patch('/api/admin/items/:id', (req, res) => {
   const description = b.description !== undefined ? (clean(b.description, 240) || null) : item.description;
   db.prepare('UPDATE items SET name=?, variants=?, available=?, veg=?, image=?, tag=?, description=? WHERE id=?')
     .run(name, JSON.stringify(variants), available ? 1 : 0, veg ? 1 : 0, image, tag, description, item.id);
+  if (image !== item.image) prunePhotos();
   broadcast('menu', {});
   res.json({ item: getItem(item.id) });
 });
@@ -374,17 +382,38 @@ app.post('/api/admin/items', (req, res) => {
   const variants = parseVariants(b.variants);
   const cat = db.prepare('SELECT id FROM categories WHERE id = ?').get(String(b.category_id));
   if (!name || !variants || !cat) return fail(res, 400, 'Name, category and price are required');
-  const r = db.prepare('INSERT INTO items (category_id, name, veg, variants, tag, description, sort) VALUES (?,?,?,?,?,?, (SELECT COALESCE(MAX(sort),0)+1 FROM items))')
-    .run(cat.id, name, b.veg ? 1 : 0, JSON.stringify(variants), clean(b.tag, 20) || null, clean(b.description, 240) || null);
+  const r = db.prepare('INSERT INTO items (category_id, name, veg, variants, tag, description, image, sort) VALUES (?,?,?,?,?,?,?, (SELECT COALESCE(MAX(sort),0)+1 FROM items))')
+    .run(cat.id, name, b.veg ? 1 : 0, JSON.stringify(variants), clean(b.tag, 20) || null, clean(b.description, 240) || null, clean(b.image, 500) || null);
   broadcast('menu', {});
   res.json({ item: getItem(Number(r.lastInsertRowid)) });
 });
 
 app.delete('/api/admin/items/:id', (req, res) => {
   db.prepare('DELETE FROM items WHERE id = ?').run(Number(req.params.id));
+  prunePhotos();
   broadcast('menu', {});
   res.json({ ok: true });
 });
+
+// ---- Menu photos uploaded from the admin page (stored in the database, already resized by the browser) ----
+const PHOTO_TYPES = { 'image/jpeg': [0xff, 0xd8, 0xff], 'image/png': [0x89, 0x50, 0x4e, 0x47], 'image/webp': [0x52, 0x49, 0x46, 0x46] };
+app.post('/api/admin/photos', express.raw({ type: 'image/*', limit: '3mb' }), (req, res) => {
+  const mime = String(req.headers['content-type'] || '').split(';')[0];
+  const sig = PHOTO_TYPES[mime];
+  const buf = req.body;
+  if (!sig || !Buffer.isBuffer(buf) || buf.length < 100 || !sig.every((b, i) => buf[i] === b))
+    return fail(res, 400, 'Please choose a JPG, PNG or WebP photo.');
+  const r = db.prepare('INSERT INTO photos (mime, data, created_at) VALUES (?,?,?)').run(mime, buf, Date.now());
+  res.json({ url: `/img/u/${r.lastInsertRowid}` });
+});
+
+// Remove uploaded photos no menu item uses any more (keeps the newest few in case an upload is about to be saved)
+function prunePhotos() {
+  const used = new Set(db.prepare("SELECT image FROM items WHERE image LIKE '/img/u/%'").all().map((r) => Number(r.image.split('/').pop())));
+  const recent = Date.now() - 60 * 60 * 1000;
+  for (const { id } of db.prepare('SELECT id FROM photos WHERE created_at < ?').all(recent))
+    if (!used.has(id)) db.prepare('DELETE FROM photos WHERE id = ?').run(id);
+}
 
 // QR code that opens this website (or a table's ordering link). Uses the address the admin is browsing on,
 // so it is always right for wherever the site is hosted.

@@ -34,6 +34,7 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS idx_orders_created ON orders(created_at);
   CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
+  CREATE TABLE IF NOT EXISTS photos (id INTEGER PRIMARY KEY AUTOINCREMENT, mime TEXT NOT NULL, data BLOB NOT NULL, created_at INTEGER NOT NULL);
 `);
 
 // Migration: description column (added in v1.1)

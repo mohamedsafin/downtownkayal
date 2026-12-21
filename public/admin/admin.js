@@ -198,28 +198,97 @@ async function loadHistory() {
 
 // ---------------- menu editor ----------------
 let menu = [];
-async function loadMenu() {
-  ({ menu } = await api('/api/admin/menu'));
-  $('#niCat').innerHTML = menu.map((c) => `<option value="${c.id}">${c.icon} ${esc(c.name)}</option>`).join('');
-  $('#menuEditor').innerHTML = menu.map((c) => `<div class="a-card"><h3>${c.icon} ${esc(c.name)}</h3>
-    ${c.items.map((i) => `<div class="mi ${i.available ? '' : 'off'}" data-id="${i.id}">
-      <button class="vbtn" data-veg="${i.veg ? 1 : 0}" title="Toggle veg / non-veg"><span class="vmark ${i.veg ? '' : 'nv'}"></span></button>
-      <div class="nmwrap">${i.image ? `<img src="${esc(i.image)}" alt="">` : ''}<div><input class="nm" value="${esc(i.name)}" maxlength="60">
-        <textarea class="ds" rows="2" maxlength="240" placeholder="Short description customers see">${esc(i.description || '')}</textarea></div></div>
-      <div class="prices">${i.variants.map((v) => `<label>${esc(v.label) || '₹'}<input type="number" min="1" data-label="${esc(v.label)}" value="${v.price}"></label>`).join('')}</div>
-      <input class="tagin" placeholder="Tag (e.g. Bestseller)" value="${esc(i.tag || '')}" maxlength="20">
-      <label class="switch" title="Available"><input type="checkbox" class="av" ${i.available ? 'checked' : ''}><span></span></label>
-      <span><button class="btn btn-primary save">Save</button><button class="del" title="Delete item">🗑</button></span>
-    </div>`).join('')}</div>`).join('');
+
+// Shrink a phone photo in the browser (max 1000px, JPEG) before uploading, so it stays fast for customers
+async function shrinkPhoto(file) {
+  let img;
+  try { img = await createImageBitmap(file, { imageOrientation: 'from-image' }); }
+  catch {
+    img = await new Promise((ok, bad) => { const im = new Image(); im.onload = () => ok(im); im.onerror = () => bad(new Error('Could not read that photo. Try a JPG or PNG.')); im.src = URL.createObjectURL(file); });
+  }
+  const k = Math.min(1, 1000 / Math.max(img.width, img.height));
+  const c = document.createElement('canvas');
+  c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+  return new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.82));
+}
+async function uploadPhoto(file) {
+  if (!file.type.startsWith('image/')) throw new Error('Please choose a photo.');
+  const blob = await shrinkPhoto(file);
+  const res = await fetch('/api/admin/photos', { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: blob });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Upload failed');
+  return data.url;
+}
+function setPick(pick, url, busy = false) {
+  const img = pick.querySelector('img');
+  img.hidden = !url; if (url) img.src = url;
+  pick.classList.toggle('has', !!url);
+  pick.querySelector('.ph-empty').hidden = !!url || busy;
+  pick.querySelector('.ph-busy').hidden = !busy;
 }
 
-$('#menuEditor').addEventListener('input', (e) => e.target.closest('.mi')?.classList.add('dirty'));
+const pickHTML = (url, cls = '') => `<label class="photo-pick ${cls} ${url ? 'has' : ''}" title="Tap to ${url ? 'change' : 'add'} the photo">
+  <input type="file" accept="image/*" hidden><img src="${url ? esc(url) : ''}" alt="" ${url ? '' : 'hidden'}>
+  <span class="ph-empty" ${url ? 'hidden' : ''}><b>📷</b>Add photo</span><span class="ph-busy" hidden>Uploading…</span><span class="ph-edit">📷 Change</span></label>`;
+
+async function loadMenu() {
+  ({ menu } = await api('/api/admin/menu'));
+  const keep = $('#niCat').value;
+  $('#niCat').innerHTML = menu.map((c) => `<option value="${c.id}">${c.icon} ${esc(c.name)}</option>`).join('');
+  if (keep) $('#niCat').value = keep;
+  $('#menuEditor').innerHTML = menu.map((c) => `<div class="a-card menu-cat" data-cat="${c.id}"><h3>${c.icon} ${esc(c.name)} <span class="muted small">${c.items.length} items</span></h3>
+    ${c.items.map((i) => `<div class="mi ${i.available ? '' : 'off'}" data-id="${i.id}">
+      ${pickHTML(i.image, 'sm')}
+      <div class="mi-main">
+        <div class="mi-name"><button class="vbtn" data-veg="${i.veg ? 1 : 0}" title="Tap to switch veg / non-veg"><span class="vmark ${i.veg ? '' : 'nv'}"></span></button>
+          <input class="nm" value="${esc(i.name)}" maxlength="60" aria-label="Item name"></div>
+        <textarea class="ds" rows="2" maxlength="240" placeholder="Short description customers see">${esc(i.description || '')}</textarea>
+        <div class="mi-prices">${i.variants.map((v) => `<label>${v.label ? esc(v.label) + ' ' : ''}₹<input type="number" min="1" inputmode="numeric" data-label="${esc(v.label)}" value="${v.price}"></label>`).join('')}
+          <input class="tagin" placeholder="Badge (optional)" value="${esc(i.tag || '')}" maxlength="20"></div>
+      </div>
+      <div class="mi-side">
+        <label class="switch stock"><input type="checkbox" class="av" ${i.available ? 'checked' : ''}><span></span><em>${i.available ? 'In stock' : 'Sold out'}</em></label>
+        <button class="btn btn-primary save">Save changes</button>
+        <button class="del" title="Delete this item">🗑 Delete</button>
+      </div>
+    </div>`).join('')}</div>`).join('');
+  filterMenu();
+}
+
+function filterMenu() {
+  const q = $('#menuSearch').value.trim().toLowerCase();
+  $$('.menu-cat').forEach((card) => {
+    let shown = 0;
+    $$('.mi', card).forEach((row) => { const hit = !q || row.querySelector('.nm').value.toLowerCase().includes(q); row.hidden = !hit; shown += hit; });
+    card.hidden = !shown;
+  });
+}
+$('#menuSearch').addEventListener('input', filterMenu);
+
+$('#menuEditor').addEventListener('input', (e) => {
+  if (e.target.type === 'file' || e.target.classList.contains('av')) return;
+  e.target.closest('.mi')?.classList.add('dirty');
+});
 $('#menuEditor').addEventListener('change', async (e) => {
+  const row = e.target.closest('.mi'); if (!row) return;
+  if (e.target.type === 'file') {                     // new photo for an existing item → upload & save straight away
+    const file = e.target.files[0]; if (!file) return;
+    const pick = e.target.closest('.photo-pick'), before = pick.querySelector('img').getAttribute('src');
+    setPick(pick, null, true);
+    try {
+      const url = await uploadPhoto(file);
+      await api(`/api/admin/items/${row.dataset.id}`, { method: 'PATCH', body: { image: url } });
+      setPick(pick, url); toast('Photo updated');
+    } catch (err) { setPick(pick, before); toast(err.message, 'error'); }
+    e.target.value = '';
+    return;
+  }
   if (!e.target.classList.contains('av')) return;
-  const row = e.target.closest('.mi');
   try {
     await api(`/api/admin/items/${row.dataset.id}`, { method: 'PATCH', body: { available: e.target.checked } });
     row.classList.toggle('off', !e.target.checked);
+    e.target.parentElement.querySelector('em').textContent = e.target.checked ? 'In stock' : 'Sold out';
     toast(e.target.checked ? 'Back in stock' : 'Marked sold out');
   } catch (err) { toast(err.message, 'error'); e.target.checked = !e.target.checked; }
 });
@@ -232,29 +301,66 @@ $('#menuEditor').addEventListener('click', async (e) => {
   } else if (e.target.closest('.save')) {
     const body = {
       name: row.querySelector('.nm').value, description: row.querySelector('.ds').value, tag: row.querySelector('.tagin').value, veg: row.querySelector('.vbtn').dataset.veg === '1',
-      variants: $$('.prices input', row).map((inp) => ({ label: inp.dataset.label, price: +inp.value })),
+      variants: $$('.mi-prices input[type=number]', row).map((inp) => ({ label: inp.dataset.label, price: +inp.value })),
     };
     try { await api(`/api/admin/items/${id}`, { method: 'PATCH', body }); row.classList.remove('dirty'); toast('Saved'); }
     catch (err) { toast(err.message, 'error'); }
   } else if (e.target.closest('.del')) {
-    if (!confirm(`Delete "${row.querySelector('.nm').value}" from the menu?`)) return;
-    await api(`/api/admin/items/${id}`, { method: 'DELETE' }).then(() => row.remove(), (err) => toast(err.message, 'error'));
+    if (!confirm(`Delete "${row.querySelector('.nm').value}" from the menu?\n\nTip: to hide it for today only, switch off "In stock" instead.`)) return;
+    await api(`/api/admin/items/${id}`, { method: 'DELETE' }).then(() => { row.remove(); toast('Item deleted'); }, (err) => toast(err.message, 'error'));
   }
 });
 
+// ---- add a new item ----
+let niImage = null;
+const sizeRow = (label = '', price = '') => `<div class="size-row"><input class="sz-label" placeholder="Size name (optional)" maxlength="20" value="${esc(label)}">
+  <label class="sz-price">₹<input type="number" min="1" inputmode="numeric" placeholder="Price" value="${price}"></label>
+  <button type="button" class="sz-del" title="Remove this size">✕</button></div>`;
+function resetAddForm() {
+  $('#niName').value = ''; $('#niDesc').value = ''; $('#niTag').value = '';
+  $('#niSizes').innerHTML = sizeRow();
+  niImage = null; setPick($('#niPhoto'), null);
+  syncSizes();
+}
+function syncSizes() {
+  const rows = $$('#niSizes .size-row');
+  rows.forEach((r) => { r.querySelector('.sz-del').hidden = rows.length === 1; r.querySelector('.sz-label').hidden = rows.length === 1; });
+}
+$('#niAddSize').addEventListener('click', () => {
+  $('#niSizes').insertAdjacentHTML('beforeend', sizeRow()); syncSizes();
+  $$('#niSizes .sz-label').forEach((el, i) => { if (!el.value && i === 0) el.placeholder = 'e.g. Small'; });
+  $$('#niSizes .sz-label').at(-1).focus();
+});
+$('#niSizes').addEventListener('click', (e) => { if (e.target.closest('.sz-del')) { e.target.closest('.size-row').remove(); syncSizes(); } });
+$('#niVeg').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-veg]'); if (!b) return;
+  $$('#niVeg button').forEach((x) => x.classList.toggle('on', x === b));
+});
+$('#niPhoto input').addEventListener('change', async (e) => {
+  const file = e.target.files[0]; if (!file) return;
+  setPick($('#niPhoto'), null, true);
+  try { niImage = await uploadPhoto(file); setPick($('#niPhoto'), niImage); }
+  catch (err) { niImage = null; setPick($('#niPhoto'), null); toast(err.message, 'error'); }
+  e.target.value = '';
+});
 $('#addItem').addEventListener('submit', async (e) => {
   e.preventDefault();
-  // "90"  or  "1 pc=110, 2 pcs=180"
-  const raw = $('#niPrice').value.trim();
-  const variants = raw.includes('=')
-    ? raw.split(',').map((p) => { const [label, price] = p.split('='); return { label: label.trim(), price: +price }; })
-    : [{ label: '', price: +raw }];
+  const rows = $$('#niSizes .size-row');
+  const variants = rows.map((r) => ({ label: rows.length > 1 ? r.querySelector('.sz-label').value.trim() : '', price: +r.querySelector('.sz-price input').value }));
+  if (variants.some((v) => !(v.price > 0))) return toast('Please enter a price for every size', 'error');
+  if (rows.length > 1 && variants.some((v) => !v.label)) return toast('Please name each size (e.g. Small, Large)', 'error');
+  const btn = e.submitter; if (btn) btn.disabled = true;
   try {
-    await api('/api/admin/items', { body: { category_id: $('#niCat').value, name: $('#niName').value, veg: $('#niVeg').checked, variants } });
-    $('#niName').value = ''; $('#niPrice').value = '';
-    toast('Item added'); loadMenu();
+    await api('/api/admin/items', { body: {
+      category_id: $('#niCat').value, name: $('#niName').value, description: $('#niDesc').value, tag: $('#niTag').value,
+      veg: $('#niVeg .on').dataset.veg === '1', image: niImage, variants,
+    } });
+    toast(`"${$('#niName').value}" added to the menu`);
+    resetAddForm(); loadMenu();
   } catch (err) { toast(err.message, 'error'); }
+  if (btn) btn.disabled = false;
 });
+resetAddForm();
 
 // ---------------- settings ----------------
 function syncSettingsUI() {

@@ -70,15 +70,40 @@
       </section>
 
       <section data-view="menu" hidden>
-        <div class="a-card">
-          <div class="a-card-head"><h3>Add a new item</h3></div>
-          <form class="add-item" id="addItem">
-            <select id="niCat" required></select>
-            <input id="niName" placeholder="Item name" required maxlength="60">
-            <input id="niPrice" placeholder="Price ₹ (e.g. 90  or  1 pc=110, 2 pcs=180)" required>
-            <label class="chk"><input type="checkbox" id="niVeg" checked> Veg</label>
-            <button class="btn btn-primary">Add item</button>
+        <div class="a-card add-card">
+          <div class="a-card-head"><h3>➕ Add a new item</h3></div>
+          <form class="add-form" id="addItem">
+            <label class="photo-pick" id="niPhoto" title="Add a photo">
+              <input type="file" accept="image/*" hidden>
+              <img alt="" hidden>
+              <span class="ph-empty"><b>📷</b>Add photo</span>
+              <span class="ph-busy" hidden>Uploading…</span>
+            </label>
+            <div class="add-fields">
+              <div class="form-2 tight">
+                <label class="field"><span>Category</span><select id="niCat" required></select></label>
+                <label class="field"><span>Item name</span><input id="niName" required maxlength="60" placeholder="e.g. Peri Peri Burger"></label>
+              </div>
+              <div class="field"><span>Price</span>
+                <div class="sizes-edit" id="niSizes"></div>
+                <button type="button" class="link-btn" id="niAddSize">+ Add another size (e.g. Small / Large)</button>
+              </div>
+              <label class="field"><span>Description <em>(optional)</em></span><textarea id="niDesc" rows="2" maxlength="240" placeholder="One line customers will see, e.g. Crispy chicken fillet with spicy peri peri mayo"></textarea></label>
+              <div class="add-row">
+                <div class="veg-pick" id="niVeg">
+                  <button type="button" data-veg="1" class="on"><span class="vmark"></span> Veg</button>
+                  <button type="button" data-veg="0"><span class="vmark nv"></span> Non-veg</button>
+                </div>
+                <label class="field tag-field"><input id="niTag" maxlength="20" placeholder="Badge (optional), e.g. New"></label>
+                <button class="btn btn-primary">Add to menu</button>
+              </div>
+            </div>
           </form>
+        </div>
+
+        <div class="menu-tools">
+          <input type="search" id="menuSearch" placeholder="🔍 Search items…" autocomplete="off">
+          <span class="muted small">Tap a photo to change it · switch off <b>In stock</b> when an item runs out</span>
         </div>
         <div id="menuEditor"></div>
       </section>
