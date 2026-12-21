@@ -95,7 +95,7 @@ function itemCard(i, cat) {
       <h3>${esc(i.name)}</h3>
       ${i.description ? `<p class="desc">${esc(i.description)}</p>` : ''}
       <div class="item-foot">
-        <div class="price">${multi ? `<small>${i.variants.length} sizes · from</small>` : ''}${money(fromPrice(i))}</div>
+        <div class="price">${multi ? `<small>${i.variants.length} sizes, from</small>` : ''}${money(fromPrice(i))}</div>
         <div class="act" data-id="${i.id}"></div>
       </div>
     </div>
@@ -103,15 +103,15 @@ function itemCard(i, cat) {
 }
 
 function actionHTML(i) {
-  if (!i.available) return `<button class="add-btn" disabled>SOLD OUT</button>`;
+  if (!i.available) return `<button class="add-btn" disabled>Sold out</button>`;
   const q = itemQty(i.id);
   if (i.variants.length > 1) {
     return q ? `<div class="stepper"><button data-open="${i.id}" aria-label="Change">−</button><span>${q}</span><button data-open="${i.id}" aria-label="Add more">+</button></div>`
-             : `<button class="add-btn" data-open="${i.id}">ADD +</button>`;
+             : `<button class="add-btn" data-open="${i.id}">Add +</button>`;
   }
   const key = `${i.id}:0`;
   return q ? `<div class="stepper"><button data-dec="${key}" aria-label="Remove one">−</button><span>${q}</span><button data-inc="${key}" aria-label="Add one">+</button></div>`
-           : `<button class="add-btn" data-inc="${key}">ADD</button>`;
+           : `<button class="add-btn" data-inc="${key}">Add</button>`;
 }
 
 function renderFeatured() {
@@ -139,7 +139,7 @@ function renderMenu() {
     if (cat.theme === 'dessert' && !dessertShown && !q) {
       dessertShown = true;
       const img = state.menu.find((c) => c.id === 'sundae')?.items.find((x) => x.image)?.image;
-      html += `<div class="dessert-divider"><div><span class="eyebrow">Save room for</span><h2>the dessert menu</h2></div>${img ? `<img src="${esc(img)}" alt="" loading="lazy">` : ''}</div>`;
+      html += `<div class="dessert-divider"><div><h2>Save room for dessert</h2><p>Sundaes, falooda and thick shakes</p></div>${img ? `<img src="${esc(img)}" alt="" loading="lazy">` : ''}</div>`;
     }
     const chipImg = its.find((x) => x.image)?.image;
     chips += `<button class="chip" data-cat="${cat.id}">${chipImg ? `<img src="${esc(chipImg)}" alt="" loading="lazy">` : cat.icon} ${esc(cat.name)}</button>`;
@@ -256,7 +256,7 @@ function renderCart() {
   foot.innerHTML = `
     <div class="bill">
       <div><span>Item total</span><span>${money(b.subtotal)}</span></div>
-      ${state.type === 'delivery' ? `<div><span>Delivery fee</span><span class="${b.delivery ? '' : 'free'}">${b.delivery ? money(b.delivery) : 'FREE'}</span></div>` : ''}
+      ${state.type === 'delivery' ? `<div><span>Delivery fee</span><span class="${b.delivery ? '' : 'free'}">${b.delivery ? money(b.delivery) : 'Free'}</span></div>` : ''}
       <div><span>GST (${s.gst_percent}%)</span><span>${money(b.gst)}</span></div>
       <div class="total"><span>To pay</span><span>${money(b.total)}</span></div>
     </div>

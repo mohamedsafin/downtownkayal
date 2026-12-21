@@ -5,16 +5,18 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Down Town Kayalpattinam · Order Online</title>
   <meta name="description" content="Order fried chicken, burgers, pizza, thick shakes and sundaes from Down Town, Kayalpattinam. Delivery, takeaway or dine-in.">
-  <meta name="theme-color" content="#ffffff">
+  <meta name="theme-color" content="#e4252b">
   <link rel="icon" type="image/png" href="/img/icon-192.png">
   <link rel="apple-touch-icon" href="/img/icon-192.png">
   <link rel="preload" as="image" href="/img/menu/fried-chicken.jpg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
   <header class="topbar" id="topbar">
     <div class="topbar-in">
-      <a class="logo" href="/"><img src="/img/logo.png" alt="Down Town" width="72" height="48"><span class="logo-place">Kayalpattinam</span></a>
+      <a class="logo" href="/"><img src="/img/logo-white.png" alt="Down Town" width="72" height="48"><span class="logo-place">Kayalpattinam</span></a>
       <div class="spacer"></div>
       <span class="status-pill" id="statusPill">Open now</span>
       <a class="btn btn-outline track-btn" id="trackBtn" hidden>Track order</a>
@@ -25,18 +27,22 @@
   </header>
 
   <section class="hero">
-    <div class="hero-card">
-      <div class="hero-copy">
-        <span class="open-chip"><span class="dot"></span>Open daily from 5:30 PM</span>
-        <h1>Fried chicken, burgers &amp; shakes, <em>made fresh.</em></h1>
-        <p class="lead">Order for home delivery, takeaway, or right from your table in Kayalpattinam.</p>
-        <div class="hero-cta">
-          <a class="btn btn-primary" href="#menuStart">See the menu</a>
-          <a class="btn btn-outline" href="https://www.google.com/maps/search/?api=1&query=Down+Town+Kayalpattinam" target="_blank" rel="noopener">📍 <span><span class="sm-hide">Get </span>Directions</span></a>
-        </div>
+    <div class="hero-in">
+      <h1>Crispy chicken, loaded burgers &amp; thick shakes.</h1>
+      <div class="plate">
+        <img src="/img/menu/fried-chicken.jpg" alt="Down Town fried chicken" fetchpriority="high">
+        <span class="sticker">Open from<b>5:30 PM</b></span>
       </div>
-      <div class="hero-photo"><img src="/img/menu/fried-chicken.jpg" alt="Down Town signature fried chicken" fetchpriority="high"></div>
+      <p class="lead">Made fresh every evening on Customs Road. Get it delivered, pick it up, or order from your table.</p>
+      <div class="hero-cta">
+        <a class="btn btn-light" href="#menuStart">See the menu</a>
+        <a class="btn btn-glass" href="https://www.google.com/maps/search/?api=1&query=Down+Town+Kayalpattinam" target="_blank" rel="noopener">📍 <span><span class="sm-hide">Get </span>Directions</span></a>
+      </div>
     </div>
+  </section>
+  <div class="hero-edge" aria-hidden="true"></div>
+
+  <section class="order-for">
     <div class="modes" id="modes">
       <button class="mode" data-type="delivery"><span class="ico">🛵</span><span><b>Delivery</b><small>To your doorstep</small></span></button>
       <button class="mode" data-type="takeaway"><span class="ico">🛍️</span><span><b>Takeaway</b><small>Skip the queue</small></span></button>
@@ -52,7 +58,7 @@
     <div>
       <section id="featured" hidden>
         <div class="rail-head">
-          <div><span class="eyebrow">Most loved</span><h2 class="h-serif">Our <em>bestsellers</em></h2></div>
+          <h2>Bestsellers</h2><span class="muted">What Kayalpattinam orders most</span>
         </div>
         <div class="rail" id="rail"></div>
       </section>

@@ -52,7 +52,7 @@ function render(o, store, upi) {
   const time = new Date(o.created_at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
   $('#root').innerHTML = `
     <section class="track-hero ${cls}">
-      <div class="code">ORDER ${esc(o.code)} · ${time}</div>
+      <div class="code">Order ${esc(o.code)}, ${time}</div>
       <h1>${h}</h1><p>${p}</p>
     </section>
     ${o.status === 'pending_payment' && upi ? upiPanel(o, upi) : ''}
@@ -68,7 +68,7 @@ function render(o, store, upi) {
       <div class="kv"><span>Name</span><span>${esc(o.name)}</span></div>
       ${o.address ? `<div class="kv"><span>Address</span><span style="text-align:right">${esc(o.address)}</span></div>` : ''}
       <div class="kv"><span>Payment</span><span>${payName[o.payment_method] || (o.type === 'delivery' ? 'Cash on delivery' : 'At counter')}
-        <span class="paid-badge ${o.payment_status === 'paid' ? '' : 'unpaid'}">${o.payment_status === 'paid' ? 'PAID' : o.payment_method === 'upi' && o.status !== 'pending_payment' ? 'CHECKING' : 'UNPAID'}</span></span></div>
+        <span class="paid-badge ${o.payment_status === 'paid' ? '' : 'unpaid'}">${o.payment_status === 'paid' ? 'Paid' : o.payment_method === 'upi' && o.status !== 'pending_payment' ? 'Checking' : 'Unpaid'}</span></span></div>
       ${o.items.map((l) => `<div class="line"><span class="vmark ${l.veg ? '' : 'nv'}"></span>
         <div class="line-name">${l.qty} × ${esc(l.name)}${l.variant ? `<small>${esc(l.variant)}</small>` : ''}</div>
         <div class="line-total">${money(l.price * l.qty)}</div></div>`).join('')}
@@ -131,7 +131,7 @@ function upiPanel(o, upi) {
 
 function renderRecent() {
   const list = recentOrders();
-  $('#root').innerHTML = `<section class="track-hero"><div class="code">DOWN TOWN</div><h1>Your orders</h1><p>Orders placed from this device.</p></section>
+  $('#root').innerHTML = `<section class="track-hero"><h1>Your orders</h1><p>Orders placed from this device.</p></section>
     <div class="panel recent">${list.length ? list.map((o) => `<a href="/track?o=${esc(o.token)}"><span>${esc(o.code)}</span>
       <span class="muted">${new Date(o.at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })} →</span></a>`).join('')
       : '<p class="muted">No orders yet.</p>'}</div>`;
