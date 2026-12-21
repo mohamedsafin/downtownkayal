@@ -264,7 +264,7 @@ function renderCart() {
     ${hint ? `<p class="hint">${hint}</p>` : ''}
     ${!s.is_open ? `<p class="hint">We're closed right now. Ordering opens at 5:30 PM.</p>` : ''}
     <button class="btn btn-primary btn-block place-btn" id="placeBtn" ${blocked ? 'disabled' : ''}>
-      <span>${state.payment === 'cash' ? 'Place order' : 'Place order & pay'}</span><span>${money(b.total)} →</span>
+      <span>${state.payment === 'cash' ? 'Place order' : 'Continue to payment'}</span><span>${money(b.total)} →</span>
     </button>`;
   $('#placeBtn').onclick = placeOrder;
 
@@ -273,11 +273,9 @@ function renderCart() {
 }
 
 // Which payment options to offer. Once the shop's UPI ID is set, the demo "Pay online" is hidden.
+// Payment options the shop allows (decided by the server)
 function payMethods() {
-  const m = [];
-  if (state.settings.upi_id) m.push('upi');
-  if (!state.payments.demo || !state.settings.upi_id) m.push('online');
-  m.push('cash');
+  const m = state.payments.methods || ['cash'];
   if (!m.includes(state.payment)) state.payment = m[0];
   return m;
 }
@@ -302,9 +300,9 @@ function buildCheckout() {
     <label class="field"><span>Cooking notes (optional)</span><input id="fNotes" maxlength="300" placeholder="Less spicy, extra sauce…"></label>
     <div class="block-title">Payment</div>
     <div class="pay-opts">
-      ${payMethods().includes('upi') ? `<label class="pay-opt"><input type="radio" name="pay" value="upi" ${state.payment === 'upi' ? 'checked' : ''}><div><b>GPay / UPI</b><small>Pay from GPay, PhonePe, Paytm or any UPI app</small></div><span class="pay-ico gpay">UPI</span></label>` : ''}
+      ${payMethods().includes('upi') ? `<label class="pay-opt"><input type="radio" name="pay" value="upi" ${state.payment === 'upi' ? 'checked' : ''}><div><b>GPay / UPI</b><small>Pay, then enter the transaction ID to confirm your order</small></div><span class="pay-ico gpay">UPI</span></label>` : ''}
       ${payMethods().includes('online') ? `<label class="pay-opt"><input type="radio" name="pay" value="online" ${state.payment === 'online' ? 'checked' : ''}><div><b>Pay online</b><small>UPI · GPay · PhonePe · Cards${state.payments.demo ? ' (demo)' : ''}</small></div><span class="pay-ico">⚡</span></label>` : ''}
-      <label class="pay-opt"><input type="radio" name="pay" value="cash" ${state.payment === 'cash' ? 'checked' : ''}><div><b id="cashLabel">${cashLabel[state.type]}</b><small>Cash or UPI at the shop</small></div><span class="pay-ico">💵</span></label>
+      ${payMethods().includes('cash') ? `<label class="pay-opt"><input type="radio" name="pay" value="cash" ${state.payment === 'cash' ? 'checked' : ''}><div><b id="cashLabel">${cashLabel[state.type]}</b><small>Pay when you get your food</small></div><span class="pay-ico">💵</span></label>` : ''}
     </div>`;
   syncCheckoutFields();
 }

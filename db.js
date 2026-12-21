@@ -72,6 +72,7 @@ export function getSettings() {
     gst_percent: Number(s.gst_percent) || 0,
     upi_id: (s.upi_id || '').trim(),
     upi_name: (s.upi_name || '').trim() || 'Down Town',
+    cash_enabled: s.cash_enabled === '1',
   };
 }
 

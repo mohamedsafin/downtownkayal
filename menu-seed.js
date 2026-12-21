@@ -99,6 +99,7 @@ export const defaultSettings = {
   gst_percent: '5',
   upi_id: '7933046183@indianbk',
   upi_name: 'Down Town Kayalpattinam',
+  cash_enabled: '0',
 };
 
 // Short descriptions shown on the menu and in the item detail view.

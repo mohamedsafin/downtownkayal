@@ -51,7 +51,10 @@ function chime() {
     o.connect(g).connect(audio.destination); o.start(t + d); o.stop(t + d + 0.55);
   });
 }
-function syncSoundBtn() { $('#soundBtn').classList.toggle('off', !soundOn); $('#soundBtn').textContent = soundOn ? '🔔' : '🔕'; }
+function syncSoundBtn() {
+  $('#soundBtn').classList.toggle('off', !soundOn);
+  $('#soundBtn').innerHTML = soundOn ? '🔔<span class="sm-hide"> Sound on</span>' : '🔕<span class="sm-hide"> Sound off</span>';
+}
 $('#soundBtn').addEventListener('click', () => {
   soundOn = !soundOn; localStorage.setItem('dt_sound', soundOn ? '1' : '0');
   unlockAudio(); syncSoundBtn(); if (soundOn) chime();
@@ -62,30 +65,36 @@ $('#soundBanner').addEventListener('click', () => { unlockAudio(); chime(); });
 const ago = (t) => { const m = Math.floor((Date.now() - t) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : `${Math.floor(m / 60)}h ${m % 60}m ago`; };
 const typeName = { delivery: '🛵 Delivery', takeaway: '🛍️ Takeaway', dinein: '🍽️ Dine-in' };
 
+function payBox(o) {
+  const paid = o.payment_status === 'paid';
+  if (paid) return `<div class="o-paybox ok"><span>✓ ${{ upi: 'Paid by UPI', online: 'Paid online', cash: 'Paid' }[o.payment_method]}</span><b>${money(o.total)}</b></div>`;
+  if (o.payment_method === 'upi') return `<div class="o-paybox check">
+      <div><small>Check your UPI app for</small><b>${money(o.total)}</b>
+        <div class="utr">Transaction ID <code>${esc(o.upi_ref || '—')}</code></div></div>
+      <button class="btn btn-green" data-act="paid">✓ Payment received</button></div>`;
+  return `<div class="o-paybox cash"><div><small>${o.type === 'delivery' ? 'Collect cash on delivery' : 'Collect at the counter'}</small><b>${money(o.total)}</b></div>
+      <button class="btn btn-outline" data-act="paid">Mark paid</button></div>`;
+}
+
 function card(o, fresh) {
   const late = o.status !== 'ready' && Date.now() - o.created_at > 20 * 60000;
-  const paid = o.payment_status === 'paid';
   const actions = {
-    new: `<button class="btn btn-primary grow" data-act="preparing">Accept & cook</button><button class="btn btn-danger-ghost" data-act="cancelled">Reject</button>`,
-    preparing: `<button class="btn btn-dark grow" data-act="ready">Mark ready</button>`,
-    ready: o.type === 'delivery' ? `<button class="btn btn-dark grow" data-act="out_for_delivery">Out for delivery</button>`
-      : `<button class="btn btn-green grow" data-act="completed">${o.type === 'dinein' ? 'Served' : 'Picked up'}</button>`,
+    new: `<button class="btn btn-primary grow" data-act="preparing">Accept order</button><button class="btn btn-danger-ghost" data-act="cancelled">Reject</button>`,
+    preparing: `<button class="btn btn-dark grow" data-act="ready">Food is ready</button>`,
+    ready: o.type === 'delivery' ? `<button class="btn btn-dark grow" data-act="out_for_delivery">Send for delivery</button>`
+      : `<button class="btn btn-green grow" data-act="completed">${o.type === 'dinein' ? 'Served to table' : 'Customer picked up'}</button>`,
     out_for_delivery: `<button class="btn btn-green grow" data-act="completed">Delivered</button>`,
   }[o.status] || '';
+  const where = o.type === 'dinein' ? `Table ${esc(o.table_no)}` : typeName[o.type].replace(/^\S+\s/, '');
   return `<article class="ocard ${fresh ? 'fresh' : ''}" data-id="${o.id}">
-    <div class="o-top"><span class="o-code">#${esc(o.code)}</span><span class="o-type ${o.type}">${typeName[o.type]}${o.table_no ? ' · T' + esc(o.table_no) : ''}</span>
+    <div class="o-top"><span class="o-code">#${esc(o.code)}</span><span class="o-type ${o.type}">${typeName[o.type].split(' ')[0]} ${where}</span>
       <span class="o-time ${late ? 'late' : ''}" data-t="${o.created_at}">${ago(o.created_at)}</span></div>
-    <div class="o-who">${esc(o.name)} · <a href="tel:+91${esc(o.phone)}">${esc(o.phone)}</a></div>
-    ${o.address ? `<div class="o-addr">📍 ${esc(o.address)}</div>` : ''}
-    <div class="o-items">${o.items.map((l) => `<div><span class="q">${l.qty}×</span><span>${esc(l.name)} ${l.variant ? `<small>(${esc(l.variant)})</small>` : ''}</span></div>`).join('')}</div>
+    <div class="o-who"><b>${esc(o.name)}</b><a class="o-call" href="tel:+91${esc(o.phone)}">📞 ${esc(o.phone)}</a></div>
+    ${o.address ? `<a class="o-addr" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(o.address)}" target="_blank" rel="noopener">📍 ${esc(o.address)}</a>` : ''}
+    <ul class="o-items">${o.items.map((l) => `<li><span class="q">${l.qty}</span><span>${esc(l.name)}${l.variant ? ` <small>${esc(l.variant)}</small>` : ''}</span></li>`).join('')}</ul>
     ${o.notes ? `<div class="o-note">📝 ${esc(o.notes)}</div>` : ''}
-    <div class="o-pay"><span class="amt">${money(o.total)}</span>
-      <span class="paid-badge ${paid ? '' : 'unpaid'}">${paid ? ({ online: 'PAID ONLINE', upi: 'PAID UPI' }[o.payment_method] || 'PAID')
-        : o.payment_method === 'upi' ? 'UPI · CHECK YOUR GPAY' : o.type === 'delivery' ? 'CASH ON DELIVERY' : 'COLLECT AT COUNTER'}</span></div>
-    ${o.payment_method === 'upi' && !paid ? `<div class="o-note">💳 Customer says paid by UPI${o.upi_ref ? ` · UTR <b>${esc(o.upi_ref)}</b>` : ' (no UTR given)'}. Confirm ${money(o.total)} arrived, then press ₹ Paid.</div>` : ''}
-    <div class="o-actions">${actions}
-      ${!paid ? `<button class="btn btn-outline" data-act="paid" title="Mark as paid">₹ Paid</button>` : ''}
-      <button class="btn btn-outline" data-act="print" title="Print KOT / bill">🖨</button></div>
+    ${payBox(o)}
+    <div class="o-actions">${actions}</div>
   </article>`;
 }
 
@@ -122,8 +131,11 @@ $('.board').addEventListener('click', async (e) => {
   if (!b) return;
   const o = orders.get(+b.closest('.ocard').dataset.id);
   const act = b.dataset.act;
-  if (act === 'print') return printKOT(o);
-  if (act === 'cancelled' && !confirm(`Reject order #${o.code}?`)) return;
+  if (act === 'cancelled' && !confirm(`Reject order #${o.code}? The customer will see it as cancelled.`)) return;
+  if (act === 'preparing' && o.payment_method === 'upi' && o.payment_status !== 'paid'
+    && !confirm(`You haven't confirmed the ${money(o.total)} UPI payment for #${o.code} yet.
+
+Accept the order anyway?`)) return;
   b.disabled = true;
   try {
     const { order } = await api(`/api/admin/orders/${o.id}`, { method: 'PATCH', body: act === 'paid' ? { paid: true } : { status: act } });
@@ -145,32 +157,6 @@ async function loadActive() {
   orders.clear();
   list.forEach((o) => orders.set(o.id, o));
   renderBoard();
-}
-
-// ---------------- KOT / bill printing ----------------
-function printKOT(o) {
-  const w = window.open('', '_blank', 'width=380,height=640');
-  if (!w) return toast('Allow pop-ups to print', 'error');
-  const d = new Date(o.created_at);
-  w.document.write(`<!DOCTYPE html><html><head><title>${esc(o.code)}</title><style>
-    body{font-family:ui-monospace,Consolas,monospace;width:72mm;margin:0 auto;padding:6px;font-size:13px;color:#000}
-    h1{font-size:18px;text-align:center;margin:4px 0}.c{text-align:center}.r{display:flex;justify-content:space-between;gap:8px}
-    hr{border:0;border-top:1px dashed #000;margin:6px 0}.big{font-size:16px;font-weight:700}
-    @media print{@page{size:80mm auto;margin:0}}</style></head><body>
-    <h1>DOWN TOWN</h1><div class="c">Kayalpattinam · 093818 18171</div><hr>
-    <div class="r big"><span>#${esc(o.code)}</span><span>${{ delivery: 'DELIVERY', takeaway: 'TAKEAWAY', dinein: 'TABLE ' + esc(o.table_no) }[o.type]}</span></div>
-    <div>${d.toLocaleDateString('en-IN')} ${d.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}</div>
-    <div>${esc(o.name)} · ${esc(o.phone)}</div>${o.address ? `<div>${esc(o.address)}</div>` : ''}<hr>
-    ${o.items.map((l) => `<div class="r"><span>${l.qty} x ${esc(l.name)}${l.variant ? ` (${esc(l.variant)})` : ''}</span><span>${money(l.price * l.qty)}</span></div>`).join('')}
-    ${o.notes ? `<hr><div><b>NOTE:</b> ${esc(o.notes)}</div>` : ''}<hr>
-    <div class="r"><span>Subtotal</span><span>${money(o.subtotal)}</span></div>
-    ${o.delivery_fee ? `<div class="r"><span>Delivery</span><span>${money(o.delivery_fee)}</span></div>` : ''}
-    <div class="r"><span>GST</span><span>${money(o.gst)}</span></div>
-    <div class="r big"><span>TOTAL</span><span>${money(o.total)}</span></div>
-    <div class="c" style="margin-top:6px">${o.payment_status === 'paid' ? 'PAID ' + ({ online: 'ONLINE', upi: 'UPI' }[o.payment_method] || '') : 'NOT PAID'}</div><hr>
-    <div class="c">Thank you! Visit again</div>
-    <script>window.onload=()=>{window.print();setTimeout(()=>window.close(),300)}<\/script></body></html>`);
-  w.document.close();
 }
 
 // ---------------- tabs ----------------
@@ -195,7 +181,7 @@ async function loadHistory() {
   $('#stats').innerHTML = `
     <div class="stat"><small>Today's orders</small><b>${s.orders}</b><span>${s.delivery} delivery · ${s.takeaway} takeaway · ${s.dinein} dine-in</span></div>
     <div class="stat"><small>Today's sales</small><b>${money(s.revenue)}</b><span>incl. GST & delivery</span></div>
-    <div class="stat"><small>Paid online / UPI</small><b>${money(s.online)}</b><span>${s.revenue ? Math.round((s.online / s.revenue) * 100) : 0}% of sales</span></div>
+    <div class="stat"><small>Paid by UPI / online</small><b>${money(s.online)}</b><span>${s.revenue ? Math.round((s.online / s.revenue) * 100) : 0}% of sales</span></div>
     <div class="stat"><small>Avg. order</small><b>${money(s.orders ? Math.round(s.revenue / s.orders) : 0)}</b><span>per order today</span></div>
     <div class="stat top"><small>Top items today</small>${s.top.length ? `<ol>${s.top.map((t) => `<li>${esc(t.item)} <span>× ${t.qty}</span></li>`).join('')}</ol>` : '<span>No sales yet</span>'}</div>`;
   $('#ordersTable').innerHTML = `<thead><tr><th>Order</th><th>Time</th><th>Customer</th><th>Type</th><th>Items</th><th>Total</th><th>Payment</th><th>Status</th></tr></thead>
@@ -274,6 +260,7 @@ $('#addItem').addEventListener('submit', async (e) => {
 function syncSettingsUI() {
   $('#openSwitch').checked = settings.is_open;
   $('#openLabel').textContent = settings.is_open ? 'Open' : 'Closed';
+  $('.shop-open').classList.toggle('closed', !settings.is_open);
   $$('[data-set]').forEach((el) => {
     const v = settings[el.dataset.set];
     if (el.type === 'checkbox') el.checked = v; else if (document.activeElement !== el) el.value = v;
@@ -283,8 +270,8 @@ async function loadSettings() {
   const r = await api('/api/admin/settings');
   settings = r.settings; syncSettingsUI();
   $('#rzpStatus').innerHTML = r.razorpay
-    ? '<span class="paid-badge">CONNECTED</span> Razorpay is live. UPI, cards and wallets go straight to your bank account.'
-    : '<span class="paid-badge unpaid">DEMO MODE</span> Add your Razorpay keys to <code>.env</code> to accept real payments.';
+    ? '<span class="paid-badge">RAZORPAY ON</span> Online card / UPI payments through Razorpay are also available.'
+    : 'Razorpay is not connected, so it is hidden from customers.';
   renderTableLinks();
 }
 async function saveSettings(patch) {

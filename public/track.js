@@ -18,7 +18,7 @@ const typeLabel = { delivery: '🛵 Delivery', takeaway: '🛍️ Takeaway', din
 function headline(o) {
   switch (o.status) {
     case 'pending_payment': return o.payment_method === 'upi'
-      ? ['Pay with GPay / UPI', `Pay ${money(o.total)}, then tap “I've paid” to send your order to the kitchen.`, 'pending']
+      ? ['Complete your payment', `Pay ${money(o.total)} by UPI, then enter the transaction ID. Your order is confirmed only after that.`, 'pending']
       : ['Payment pending', 'Complete payment to send your order to the kitchen.', 'pending'];
     case 'new': return ['Order received!', 'The kitchen will confirm it in a moment.', ''];
     case 'preparing': return ['Cooking now 🔥', 'Your food is being freshly prepared.', ''];
@@ -46,6 +46,7 @@ function steps(o) {
   }).join('')}</ol>`;
 }
 
+let cashOk = false;
 function render(o, store, upi) {
   const [h, p, cls] = headline(o);
   const time = new Date(o.created_at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
@@ -58,7 +59,7 @@ function render(o, store, upi) {
     ${o.status === 'pending_payment' && !upi ? `
       <div class="panel">
         <button class="btn btn-primary btn-block" id="payBtn">Pay ${money(o.total)} now</button>
-        <button class="btn btn-ghost btn-block" id="cashBtn">${o.type === 'delivery' ? 'Pay cash on delivery instead' : 'Pay at the counter instead'}</button>
+        ${cashOk ? `<button class="btn btn-ghost btn-block" id="cashBtn">${o.type === 'delivery' ? 'Pay cash on delivery instead' : 'Pay at the counter instead'}</button>` : ''}
       </div>` : ''}
     ${['pending_payment', 'cancelled'].includes(o.status) ? '' : steps(o)}
     <div class="panel">
@@ -92,11 +93,15 @@ function render(o, store, upi) {
   $('#copyUpi')?.addEventListener('click', async () => {
     try { await navigator.clipboard.writeText(upi.id); toast('UPI ID copied'); } catch { toast(upi.id); }
   });
+  $('#upiRef')?.addEventListener('input', (e) => {
+    e.target.value = e.target.value.replace(/\D/g, '').slice(0, 12);
+    $('#upiDone').disabled = e.target.value.length !== 12;
+  });
   $('#upiDone')?.addEventListener('click', async (e) => {
     e.target.disabled = true;
     try {
       await api(`/api/orders/${token}/upi-done`, { body: { ref: $('#upiRef').value } });
-      toast('Thanks! Your order is with the kitchen.'); refresh();
+      toast('Order confirmed! It is with the kitchen now.'); refresh();
     } catch (err) { toast(err.message, 'error'); e.target.disabled = false; }
   });
   $('#cashBtn')?.addEventListener('click', async () => {
@@ -106,21 +111,21 @@ function render(o, store, upi) {
 
 function upiPanel(o, upi) {
   return `<div class="panel upi-pay">
-    ${isMobile ? `<a class="btn btn-primary btn-block upi-btn" href="${esc(gpayLink(upi.link))}"><span class="upi-mark">G Pay</span> Pay ${money(o.total)} with Google Pay</a>
-      <a class="btn btn-ghost btn-block" href="${esc(upi.link)}">Use PhonePe, Paytm or another UPI app</a>
-      <p class="muted upi-or">Opens the app with the amount filled in. Come back here after paying.</p>` : ''}
+    <div class="pay-step"><span class="n">1</span><div><b>Pay ${money(o.total)}</b><small>to ${esc(upi.name)}</small></div></div>
+    ${isMobile ? `<a class="btn btn-primary btn-block upi-btn" href="${esc(gpayLink(upi.link))}"><span class="upi-mark">G Pay</span> Pay with Google Pay</a>
+      <a class="btn btn-outline btn-block upi-alt" href="${esc(upi.link)}">PhonePe, Paytm or other UPI app</a>` : ''}
     <div class="upi-qr ${isMobile ? 'small' : ''}">
       <img src="/api/orders/${encodeURIComponent(token)}/upi-qr.svg" alt="UPI QR code for ${money(o.total)}" width="220" height="220">
       <div><b>${isMobile ? 'Or scan from another phone' : 'Scan with GPay or any UPI app'}</b>
-        <p class="muted">Amount: <b>${money(o.total)}</b><br>Pay to: <b>${esc(upi.name)}</b></p>
+        <p class="muted">Amount <b>${money(o.total)}</b></p>
         <button class="upi-id" id="copyUpi" title="Copy UPI ID">${esc(upi.id)} <span>Copy</span></button></div>
     </div>
-    <div class="upi-step">
-      <label class="field"><span>UPI transaction ID / UTR (optional, helps us confirm faster)</span>
-        <input id="upiRef" inputmode="numeric" maxlength="14" placeholder="12-digit number from your payment app"></label>
-      <button class="btn btn-dark btn-block" id="upiDone">I've paid · send my order</button>
-      <button class="btn btn-ghost btn-block" id="cashBtn">${o.type === 'delivery' ? 'Pay cash on delivery instead' : 'Pay at the counter instead'}</button>
-    </div>
+
+    <div class="pay-step"><span class="n">2</span><div><b>Enter the transaction ID</b><small>Required to confirm your order</small></div></div>
+    <label class="field utr"><input id="upiRef" inputmode="numeric" autocomplete="off" maxlength="12" placeholder="12-digit UPI transaction ID"></label>
+    <p class="utr-help">In GPay: open the payment → copy the <b>UPI transaction ID</b>. In PhonePe it's called <b>UTR</b>.</p>
+    <button class="btn btn-dark btn-block" id="upiDone" disabled>Confirm my order</button>
+    ${cashOk ? `<button class="btn btn-ghost btn-block" id="cashBtn">${o.type === 'delivery' ? 'Pay cash on delivery instead' : 'Pay at the counter instead'}</button>` : ''}
   </div>`;
 }
 
@@ -134,7 +139,8 @@ function renderRecent() {
 
 async function refresh() {
   try {
-    const { order, store, upi } = await api(`/api/orders/${encodeURIComponent(token)}`);
+    const { order, store, upi, cash } = await api(`/api/orders/${encodeURIComponent(token)}`);
+    cashOk = !!cash;
     const sig = JSON.stringify(order);
     if (sig !== last) { last = sig; render(order, store, upi); }
     clearTimeout(timer);

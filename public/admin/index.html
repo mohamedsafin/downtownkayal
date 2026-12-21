@@ -6,7 +6,8 @@
   <title>Down Town · Admin</title>
   <meta name="robots" content="noindex">
   <meta name="theme-color" content="#1c1514">
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%231c1514'/><text x='50' y='68' font-size='54' text-anchor='middle' fill='%23d7262e' font-family='Impact,sans-serif'>DT</text></svg>">
+  <link rel="icon" type="image/png" href="/img/icon-192.png">
+  <link rel="apple-touch-icon" href="/img/icon-192.png">
   <link rel="stylesheet" href="/styles.css">
   <link rel="stylesheet" href="/admin/admin.css">
 </head>
@@ -14,9 +15,9 @@
   <!-- login -->
   <section class="login" id="login" hidden>
     <form class="login-card" id="loginForm">
-      <span class="logo-mark big">DOWN<br>TOWN</span>
+      <img class="login-logo" src="/img/logo.png" alt="Down Town" width="150" height="100">
       <h1>Kitchen &amp; Admin</h1>
-      <p class="muted">Sign in to receive orders.</p>
+      <p class="muted">Sign in to see and manage orders.</p>
       <label class="field"><span>Password</span><input type="password" id="pw" autocomplete="current-password" required></label>
       <button class="btn btn-primary btn-block">Sign in</button>
       <p class="err" id="loginErr"></p>
@@ -26,18 +27,18 @@
   <!-- app -->
   <div id="app" hidden>
     <header class="a-top">
-      <div class="a-brand"><span class="logo-mark">DOWN<br>TOWN</span><b>Admin</b></div>
+      <div class="a-brand"><img src="/img/logo.png" alt="Down Town" width="54" height="36"><span>Kitchen</span></div>
       <nav class="a-tabs" id="tabs">
-        <button data-tab="live" class="active">Live orders <span class="badge" id="liveBadge">0</span></button>
-        <button data-tab="history">Sales</button>
-        <button data-tab="menu">Menu</button>
-        <button data-tab="settings">Settings</button>
+        <button data-tab="live" class="active"><span class="ti">📋</span>Orders <span class="badge" id="liveBadge">0</span></button>
+        <button data-tab="history"><span class="ti">📊</span>Sales</button>
+        <button data-tab="menu"><span class="ti">🍔</span>Menu</button>
+        <button data-tab="settings"><span class="ti">⚙️</span>Settings</button>
       </nav>
       <div class="a-right">
+        <label class="switch shop-open" title="Turn off to stop taking new orders"><input type="checkbox" id="openSwitch"><span></span><em id="openLabel">Open</em></label>
+        <button class="a-btn" id="soundBtn" title="New-order alert sound"></button>
+        <button class="a-btn" id="logoutBtn" title="Log out">Log out</button>
         <span class="conn" id="conn" title="Live connection"></span>
-        <label class="switch" title="Accepting orders"><input type="checkbox" id="openSwitch"><span></span><em id="openLabel">Open</em></label>
-        <button class="a-icon" id="soundBtn" title="Order alert sound">🔔</button>
-        <button class="a-icon" id="logoutBtn" title="Log out">⎋</button>
       </div>
     </header>
 
@@ -46,9 +47,12 @@
     <main class="a-main">
       <section data-view="live">
         <div class="board">
-          <div class="col col-new"><h2>New <span id="cNew">0</span></h2><div class="col-body" id="colNew"></div></div>
-          <div class="col col-kitchen"><h2>In kitchen <span id="cKitchen">0</span></h2><div class="col-body" id="colKitchen"></div></div>
-          <div class="col col-ready"><h2>Ready / Out <span id="cReady">0</span></h2><div class="col-body" id="colReady"></div></div>
+          <div class="col col-new"><div class="col-head"><h2>New orders <span id="cNew">0</span></h2><p>Check the payment, then accept</p></div>
+            <div class="col-body" id="colNew" data-empty="No new orders. You'll hear a sound when one arrives."></div></div>
+          <div class="col col-kitchen"><div class="col-head"><h2>Cooking <span id="cKitchen">0</span></h2><p>Tap "Food is ready" when done</p></div>
+            <div class="col-body" id="colKitchen" data-empty="Nothing cooking right now."></div></div>
+          <div class="col col-ready"><div class="col-head"><h2>Ready <span id="cReady">0</span></h2><p>Hand over, serve or send for delivery</p></div>
+            <div class="col-body" id="colReady" data-empty="No orders waiting to go out."></div></div>
         </div>
       </section>
 
@@ -82,7 +86,7 @@
       <section data-view="settings" hidden>
         <div class="settings-grid">
           <div class="a-card">
-            <h3>Store</h3>
+            <h3>Shop</h3>
             <label class="row-switch"><span><b>Accepting orders</b><small>Turn off when closed or too busy</small></span><label class="switch"><input type="checkbox" data-set="is_open"><span></span></label></label>
             <label class="row-switch"><span><b>Home delivery</b><small>Turn off if no rider is available</small></span><label class="switch"><input type="checkbox" data-set="delivery_enabled"><span></span></label></label>
             <div class="form-2">
@@ -94,16 +98,18 @@
             <button class="btn btn-primary" id="saveSettings">Save settings</button>
           </div>
           <div class="a-card">
-            <h3>GPay / UPI (direct to your account)</h3>
-            <p class="muted">Customers pay your UPI ID from GPay, PhonePe or Paytm. No fees, but check the money arrived in your UPI app, then press <b>₹ Paid</b> on the order.</p>
+            <h3>Payments</h3>
+            <p class="muted small">Customers pay your UPI ID from GPay, PhonePe or Paytm (no fees), then must enter the 12-digit transaction ID. Their order reaches you only after that. Check the money arrived, then tap <b>Payment received</b> on the order.</p>
             <div class="form-2">
-              <label class="field"><span>Your UPI ID</span><input data-set="upi_id" data-text placeholder="downtown@okaxis" autocomplete="off"></label>
-              <label class="field"><span>Name shown to customer</span><input data-set="upi_name" data-text maxlength="50"></label>
+              <label class="field"><span>Your UPI ID</span><input data-set="upi_id" data-text placeholder="shopname@okaxis" autocomplete="off"></label>
+              <label class="field"><span>Name shown to customers</span><input data-set="upi_name" data-text maxlength="50"></label>
             </div>
-            <button class="btn btn-primary" id="saveUpi">Save UPI</button>
-            <h3 style="margin-top:22px">Online payments (Razorpay)</h3>
-            <p id="rzpStatus"></p>
-            <h3 style="margin-top:22px">Website QR code</h3>
+            <button class="btn btn-primary" id="saveUpi">Save UPI details</button>
+            <label class="row-switch" style="margin-top:10px"><span><b>Allow cash / pay at counter</b><small>When off, every order must be paid by UPI first</small></span><label class="switch"><input type="checkbox" data-set="cash_enabled"><span></span></label></label>
+            <p class="muted small" id="rzpStatus" style="margin-top:12px"></p>
+          </div>
+          <div class="a-card">
+            <h3>Website QR code</h3>
             <div class="qr-box">
               <img id="siteQr" alt="QR code that opens the website" width="140" height="140">
               <div>
