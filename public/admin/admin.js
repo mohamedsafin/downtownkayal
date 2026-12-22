@@ -1,4 +1,13 @@
-import { $, $$, esc, money, toast } from '/common.js';
+import { $, $$, esc, money, toast, enablePush, pushSupported } from '/common.js';
+import { kotHTML, billHTML, printReceipt } from '/receipt.js';
+
+let store = null; // shop details for printed bills
+async function getStore() { store ??= (await fetch('/api/menu').then((r) => r.json())).store; return store; }
+async function printOrder(o, kind) {
+  const s = await getStore();
+  printReceipt(kind === 'kot' ? kotHTML(o, s) : billHTML(o, s));
+}
+const autoKot = () => localStorage.getItem('dt_autokot') === '1';
 
 const orders = new Map(); // id -> order (active ones)
 let settings = {};
@@ -95,6 +104,7 @@ function card(o, fresh) {
     ${o.notes ? `<div class="o-note">📝 ${esc(o.notes)}</div>` : ''}
     ${payBox(o)}
     <div class="o-actions">${actions}</div>
+    <div class="o-print"><button data-print="kot">🧾 Kitchen ticket</button><button data-print="bill">🖨️ Customer bill</button></div>
   </article>`;
 }
 
@@ -120,13 +130,13 @@ function upsert(o) {
     freshIds.add(o.id);
     chime();
     toast(`New order #${o.code} · ${money(o.total)}`);
-    if ('Notification' in window && Notification.permission === 'granted' && document.hidden)
-      new Notification(`New order #${o.code}`, { body: `${o.items.length} item(s) · ${money(o.total)}` });
   }
   renderBoard();
 }
 
 $('.board').addEventListener('click', async (e) => {
+  const pr = e.target.closest('[data-print]');
+  if (pr) return printOrder(orders.get(+pr.closest('.ocard').dataset.id), pr.dataset.print);
   const b = e.target.closest('[data-act]');
   if (!b) return;
   const o = orders.get(+b.closest('.ocard').dataset.id);
@@ -140,6 +150,7 @@ Accept the order anyway?`)) return;
   try {
     const { order } = await api(`/api/admin/orders/${o.id}`, { method: 'PATCH', body: act === 'paid' ? { paid: true } : { status: act } });
     upsert(order);
+    if (act === 'preparing' && autoKot()) printOrder(order, 'kot');
   } catch (err) { toast(err.message, 'error'); b.disabled = false; }
 });
 
@@ -180,11 +191,11 @@ async function loadHistory() {
   const [s, { orders: list }] = await Promise.all([api('/api/admin/stats'), api(`/api/admin/orders?days=${rangeDays}`)]);
   $('#stats').innerHTML = `
     <div class="stat"><small>Today's orders</small><b>${s.orders}</b><span>${s.delivery} delivery · ${s.takeaway} takeaway · ${s.dinein} dine-in</span></div>
-    <div class="stat"><small>Today's sales</small><b>${money(s.revenue)}</b><span>incl. GST & delivery</span></div>
+    <div class="stat"><small>Today's sales</small><b>${money(s.revenue)}</b><span>incl. delivery charges</span></div>
     <div class="stat"><small>Paid by UPI / online</small><b>${money(s.online)}</b><span>${s.revenue ? Math.round((s.online / s.revenue) * 100) : 0}% of sales</span></div>
     <div class="stat"><small>Avg. order</small><b>${money(s.orders ? Math.round(s.revenue / s.orders) : 0)}</b><span>per order today</span></div>
     <div class="stat top"><small>Top items today</small>${s.top.length ? `<ol>${s.top.map((t) => `<li>${esc(t.item)} <span>× ${t.qty}</span></li>`).join('')}</ol>` : '<span>No sales yet</span>'}</div>`;
-  $('#ordersTable').innerHTML = `<thead><tr><th>Order</th><th>Time</th><th>Customer</th><th>Type</th><th>Items</th><th>Total</th><th>Payment</th><th>Status</th></tr></thead>
+  $('#ordersTable').innerHTML = `<thead><tr><th>Order</th><th>Time</th><th>Customer</th><th>Type</th><th>Items</th><th>Total</th><th>Payment</th><th>Status</th><th>Bill</th></tr></thead>
     <tbody>${list.map((o) => `<tr>
       <td data-l="Order"><b>#${esc(o.code)}</b></td>
       <td data-l="Time">${new Date(o.created_at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</td>
@@ -193,8 +204,15 @@ async function loadHistory() {
       <td class="items" data-l="Items">${o.items.map((l) => `${l.qty}× ${esc(l.name)}${l.variant ? ` (${esc(l.variant)})` : ''}`).join(', ')}</td>
       <td data-l="Total"><b>${money(o.total)}</b></td>
       <td data-l="Payment">${{ online: 'Online', upi: 'UPI' }[o.payment_method] || 'Cash'} <span class="paid-badge ${o.payment_status === 'paid' ? '' : 'unpaid'}">${o.payment_status}</span></td>
-      <td data-l="Status"><span class="st ${o.status}">${o.status.replace(/_/g, ' ')}</span></td></tr>`).join('') || '<tr><td colspan="8" class="muted">No orders in this period.</td></tr>'}</tbody>`;
+      <td data-l="Status"><span class="st ${o.status}">${o.status.replace(/_/g, ' ')}</span></td>
+      <td data-l="Bill"><button class="a-btn sm" data-bill="${o.id}">🖨️ Print</button></td></tr>`).join('') || '<tr><td colspan="9" class="muted">No orders in this period.</td></tr>'}</tbody>`;
+  historyById = new Map(list.map((o) => [o.id, o]));
 }
+let historyById = new Map();
+$('#ordersTable').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-bill]');
+  if (b) printOrder(historyById.get(+b.dataset.bill), 'bill');
+});
 
 // ---------------- menu editor ----------------
 let menu = [];
@@ -419,7 +437,8 @@ async function start() {
   $('#login').hidden = true; $('#app').hidden = false;
   syncSoundBtn();
   if (!audio || audio.state !== 'running') $('#soundBanner').hidden = !soundOn;
-  if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission();
+  syncPrintUI();
+  enablePush('/api/admin/push', false).then(syncPushUI).catch(() => syncPushUI('error'));
   await loadSettings().catch(() => {});
   connect();
   // keep "x min ago" fresh, and re-ring while new orders are waiting
@@ -432,3 +451,29 @@ async function start() {
   const { admin } = await fetch('/api/admin/me').then((r) => r.json());
   admin ? start() : showLogin();
 })();
+
+// ---------------- phone alerts (push) & printing ----------------
+function syncPushUI(state) {
+  const msg = {
+    on: '✓ Alerts are on for this device.',
+    default: 'Alerts are off on this device.',
+    denied: 'Alerts are blocked. Allow notifications for this site in your browser settings, then reload.',
+    unsupported: 'This browser cannot show alerts. On iPhone, add this page to the Home Screen first.',
+    error: 'Could not turn on alerts. Check your internet and try again.',
+  };
+  $('#pushStatus').textContent = msg[state] || '';
+  $('#pushBtn').hidden = state === 'on' || state === 'unsupported' || state === 'denied';
+  $('#pushTest').hidden = state !== 'on';
+  $('#pushBanner').hidden = !(state === 'default' && pushSupported());
+}
+async function turnOnPush() {
+  try { syncPushUI(await enablePush('/api/admin/push', true)); } catch { syncPushUI('error'); }
+}
+$('#pushBtn').addEventListener('click', turnOnPush);
+$('#pushBanner').addEventListener('click', turnOnPush);
+$('#pushTest').addEventListener('click', async () => {
+  try { await api('/api/admin/push/test', { body: {} }); toast('Test alert sent. It should appear in a few seconds.'); }
+  catch (err) { toast(err.message, 'error'); }
+});
+function syncPrintUI() { $('#autoKot').checked = autoKot(); }
+$('#autoKot').addEventListener('change', (e) => localStorage.setItem('dt_autokot', e.target.checked ? '1' : '0'));

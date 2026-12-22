@@ -8,6 +8,7 @@
   <meta name="theme-color" content="#1c1514">
   <link rel="icon" type="image/png" href="/img/icon-192.png">
   <link rel="apple-touch-icon" href="/img/icon-192.png">
+  <link rel="manifest" href="/admin/manifest.webmanifest">
   <link rel="stylesheet" href="/styles.css">
   <link rel="stylesheet" href="/admin/admin.css">
 </head>
@@ -43,6 +44,7 @@
     </header>
 
     <div class="sound-banner" id="soundBanner" hidden>🔔 Tap here to turn on the new-order alert sound</div>
+    <div class="sound-banner push-banner" id="pushBanner" hidden>📲 Get new-order alerts on this phone, even when the screen is off. <u>Turn on</u></div>
 
     <main class="a-main">
       <section data-view="live">
@@ -132,6 +134,13 @@
             <button class="btn btn-primary" id="saveUpi">Save UPI details</button>
             <label class="row-switch" style="margin-top:10px"><span><b>Allow cash on delivery</b><small>For delivery orders only. Takeaway and dine-in are always paid by UPI first.</small></span><label class="switch"><input type="checkbox" data-set="cod_enabled"><span></span></label></label>
             <p class="muted small" id="rzpStatus" style="margin-top:12px"></p>
+          </div>
+          <div class="a-card">
+            <h3>Alerts &amp; printing</h3>
+            <p class="muted small">Turn on alerts on every phone or computer that should ring for new orders. Customers get their own updates when their order is accepted, ready and delivered.</p>
+            <div class="push-row"><span id="pushStatus" class="muted small"></span><button class="btn btn-primary" id="pushBtn">Turn on alerts here</button><button class="btn btn-outline" id="pushTest">Send a test alert</button></div>
+            <label class="row-switch" style="margin-top:6px"><span><b>Print kitchen ticket when I accept an order</b><small>Works best on a computer connected to the bill printer. This setting is saved on this device only.</small></span><label class="switch"><input type="checkbox" id="autoKot"><span></span></label></label>
+            <p class="muted small" style="margin-top:10px">Each order card has <b>🧾 Kitchen ticket</b> and <b>🖨️ Customer bill</b> buttons. Bills for older orders are in <b>Sales</b>. Set the printer's paper size to 80 mm.</p>
           </div>
           <div class="a-card">
             <h3>Website QR code</h3>

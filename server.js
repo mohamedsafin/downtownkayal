@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import QRCode from 'qrcode';
 import { db, getSettings, setSettings, getMenu, getItem, rowToOrder } from './db.js';
+import { vapidPublicKey, saveSubscription, orderChanged, sendTest } from './push.js';
 
 try { process.loadEnvFile(); } catch { /* no .env file — use defaults */ }
 
@@ -19,6 +20,9 @@ const STORE = {
   phone: process.env.STORE_PHONE || '+919381818171',
   address: 'Souk, Customs Rd, Odakkarai, Kayalpattinam, Tamil Nadu 628204',
   hours: 'Opens 5:30 PM',
+  // as printed on the shop's bills
+  gstin: process.env.STORE_GSTIN || '33ABSFM5090R1ZC',
+  billAddress: process.env.STORE_BILL_ADDRESS || 'F1, Souk Complex, Diamond Beach, Kayalpatnam, Tamil Nadu 628204',
 };
 
 if (!process.env.ADMIN_PASSWORD) console.warn('⚠  ADMIN_PASSWORD not set — using default "downtown123". Set it in .env before going live.');
@@ -47,6 +51,7 @@ const streams = new Set();
 function broadcast(event, data) {
   const msg = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
   for (const res of streams) res.write(msg);
+  if (event === 'order') orderChanged(data); // phone notifications
 }
 const getOrderById = (id) => rowToOrder(db.prepare('SELECT * FROM orders WHERE id = ?').get(id));
 const getOrderByToken = (t) => rowToOrder(db.prepare('SELECT * FROM orders WHERE token = ?').get(t));
@@ -155,6 +160,15 @@ function upiLink(o, s) {
   const q = new URLSearchParams({ pa: s.upi_id, pn: s.upi_name, am: (o.total / 100).toFixed(2), cu: 'INR', tn: `Down Town order ${o.code}` });
   return `upi://pay?${q.toString().replace(/\+/g, '%20').replace(/%40/g, '@')}`;
 }
+
+// ---- push notifications ----
+app.get('/api/push/key', (_req, res) => res.json({ key: vapidPublicKey }));
+app.post('/api/orders/:token/push', (req, res) => {
+  const o = getOrderByToken(req.params.token);
+  if (!o) return fail(res, 404, 'Order not found');
+  const err = saveSubscription(req.body?.subscription, 'order', o.token);
+  err ? fail(res, 400, err) : res.json({ ok: true });
+});
 
 app.get('/api/orders/:token/upi-qr.svg', async (req, res) => {
   const o = getOrderByToken(req.params.token);
@@ -289,6 +303,15 @@ app.get('/api/admin/me', (req, res) => res.json({ admin: isAdmin(req) }));
 
 // ---------- admin API ----------
 app.use('/api/admin', requireAdmin);
+
+app.post('/api/admin/push/test', async (_req, res) => {
+  const n = await sendTest();
+  n ? res.json({ ok: true }) : fail(res, 400, 'No device has alerts turned on yet.');
+});
+app.post('/api/admin/push', (req, res) => {
+  const err = saveSubscription(req.body?.subscription, 'admin');
+  err ? fail(res, 400, err) : res.json({ ok: true });
+});
 
 app.get('/api/admin/stream', (req, res) => {
   res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });

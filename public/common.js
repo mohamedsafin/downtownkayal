@@ -97,3 +97,49 @@ export async function payOnline(token) {
     rzp.open();
   });
 }
+
+// ---- phone notifications (Web Push) ----
+export const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const b64ToBytes = (s) => Uint8Array.from(atob((s + '='.repeat((4 - (s.length % 4)) % 4)).replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+const bytesToB64 = (b) => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+
+// Subscribes this phone and registers it at `savePath`. With ask=false it only renews an existing permission.
+// Returns 'on', 'default' (not asked yet), 'denied' or 'unsupported'.
+export async function enablePush(savePath, ask = true) {
+  if (!pushSupported()) return 'unsupported';
+  if (Notification.permission === 'denied') return 'denied';
+  if (Notification.permission !== 'granted') {
+    if (!ask) return 'default';
+    const p = await Notification.requestPermission();
+    if (p !== 'granted') return p === 'denied' ? 'denied' : 'default';
+  }
+  const reg = await navigator.serviceWorker.register('/sw.js');
+  await navigator.serviceWorker.ready;
+  const { key } = await (await fetch('/api/push/key')).json();
+  let sub = await reg.pushManager.getSubscription();
+  // the server's key changes if its database was reset: subscribe again with the new one
+  if (sub && sub.options?.applicationServerKey && bytesToB64(sub.options.applicationServerKey) !== key) { await sub.unsubscribe(); sub = null; }
+  sub ??= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(key) });
+  const r = await fetch(savePath, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ subscription: sub.toJSON() }) });
+  if (!r.ok) throw new Error('Could not turn on notifications');
+  return 'on';
+}
+
+// Short three-note chime (needs one tap on the page first, as browsers block sound until then)
+let ctx;
+export function chime(loud = false) {
+  try {
+    ctx ??= new AudioContext();
+    if (ctx.state !== 'running') ctx.resume();
+    const t = ctx.currentTime;
+    [[880, 0], [1175, .16], [1568, .32]].forEach(([f, d]) => {
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = 'triangle'; o.frequency.value = f;
+      g.gain.setValueAtTime(0.0001, t + d);
+      g.gain.exponentialRampToValueAtTime(loud ? 0.5 : 0.3, t + d + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + d + 0.5);
+      o.connect(g).connect(ctx.destination); o.start(t + d); o.stop(t + d + 0.55);
+    });
+  } catch {}
+  navigator.vibrate?.([200, 100, 200]);
+}

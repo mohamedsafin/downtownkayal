@@ -261,7 +261,7 @@ function renderCart() {
       ${s.gst_percent ? `<div><span>GST (${s.gst_percent}%)</span><span>${money(b.gst)}</span></div>` : ''}
       <div class="total"><span>To pay</span><span>${money(b.total)}</span></div>
     </div>
-    <p class="bill-note">Items ${money(b.subtotal)}${state.type === 'delivery' ? ` + delivery ${b.delivery ? money(b.delivery) : 'free'}` : ''}${s.gst_percent ? ` + GST ${money(b.gst)}` : ', GST included'}</p>
+    <p class="bill-note">Items ${money(b.subtotal)}${state.type === 'delivery' ? ` + delivery ${b.delivery ? money(b.delivery) : 'free'}` : ''}${s.gst_percent ? ` + GST ${money(b.gst)}` : ''}</p>
     ${hint ? `<p class="hint">${hint}</p>` : ''}
     ${!s.is_open ? `<p class="hint">We're closed right now. Ordering opens at 5:30 PM.</p>` : ''}
     <button class="btn btn-primary btn-block place-btn" id="placeBtn" ${blocked ? 'disabled' : ''}>
@@ -270,7 +270,7 @@ function renderCart() {
   $('#placeBtn').onclick = placeOrder;
 
   $('#barCount').textContent = `${count} item${count > 1 ? 's' : ''} · ${money(b.subtotal)}`;
-  $('#cartBar small').textContent = s.gst_percent ? 'Taxes calculated at checkout' : 'Prices include GST';
+  $('#cartBar small').textContent = state.type === 'delivery' && s.free_delivery_above ? `Free delivery above ${money(s.free_delivery_above * 100)}` : 'Tap to review and pay';
   $('#cartBar').classList.add('show');
 }
 

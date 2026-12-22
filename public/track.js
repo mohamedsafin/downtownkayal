@@ -1,7 +1,8 @@
-import { $, esc, money, api, toast, recentOrders, payOnline } from './common.js';
+import { $, esc, money, api, toast, recentOrders, payOnline, enablePush, pushSupported, chime } from './common.js';
+import { billHTML, printReceipt } from './receipt.js';
 
 const token = new URLSearchParams(location.search).get('o');
-let timer, last = '';
+let timer, last = '', lastStatus = '';
 const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 const isAndroid = /Android/i.test(navigator.userAgent);
 // Link that opens Google Pay itself (not the "choose an app" list), with the amount filled in
@@ -62,6 +63,7 @@ function render(o, store, upi) {
         ${cashOk ? `<button class="btn btn-ghost btn-block" id="cashBtn">${o.type === 'delivery' ? 'Pay cash on delivery instead' : 'Pay at the counter instead'}</button>` : ''}
       </div>` : ''}
     ${['pending_payment', 'cancelled'].includes(o.status) ? '' : steps(o)}
+    ${['pending_payment', 'cancelled', 'completed'].includes(o.status) ? '' : notifyPanel()}
     <div class="panel">
       <h3>Order details</h3>
       <div class="kv"><span>Type</span><span>${typeLabel[o.type]}${o.table_no ? ` · Table ${esc(o.table_no)}` : ''}</span></div>
@@ -79,11 +81,20 @@ function render(o, store, upi) {
         <div class="total"><span>Total</span><span>${money(o.total)}</span></div>
       </div>
       ${o.notes ? `<p class="muted" style="font-weight:600;font-size:13px">Note: ${esc(o.notes)}</p>` : ''}
+      ${o.status === 'pending_payment' ? '' : `<button class="btn btn-outline btn-block" id="billBtn" style="margin-top:14px">🧾 View bill</button>`}
     </div>
     <div class="panel" style="display:flex;gap:10px">
       <a class="btn btn-outline" style="flex:1" href="tel:${esc(store.phone)}">📞 Call us</a>
       <a class="btn btn-primary" style="flex:1" href="/">Order more</a>
     </div>`;
+
+  $('#notifyBtn')?.addEventListener('click', async () => {
+    try { pushState = await enablePush(`/api/orders/${encodeURIComponent(token)}/push`, true); }
+    catch { pushState = 'error'; }
+    if (pushState === 'on') toast('Done! We\'ll notify you when your order is ready.');
+    render(o, store, upi);
+  });
+  $('#billBtn')?.addEventListener('click', () => showBill(o, store));
 
   $('#payBtn')?.addEventListener('click', async (e) => {
     e.target.disabled = true;
@@ -129,6 +140,31 @@ function upiPanel(o, upi) {
   </div>`;
 }
 
+// ---- order updates on the customer's phone ----
+let pushState = pushSupported() ? (Notification.permission === 'granted' ? 'renew' : Notification.permission) : 'unsupported';
+function notifyPanel() {
+  if (pushState === 'on') return `<div class="panel notify on">🔔 <span>We'll send a notification when your order is accepted and when it's ready.</span></div>`;
+  if (pushState === 'unsupported' || pushState === 'denied' || pushState === 'renew') return '';
+  return `<div class="panel notify"><span class="bell">🔔</span><span class="txt"><b>Get notified when your food is ready</b><small>Even if you close this page.</small></span>
+    <button class="btn btn-primary" id="notifyBtn">Notify me</button></div>`;
+}
+
+// ---- digital bill ----
+function showBill(o, store) {
+  const html = billHTML(o, store);
+  let d = $('#billDlg');
+  if (!d) { d = document.createElement('dialog'); d.id = 'billDlg'; d.className = 'sheet bill-dlg'; document.body.append(d); }
+  d.innerHTML = `<div class="bill-head"><b>Bill #${esc(o.code)}</b><button class="icon-btn" data-x aria-label="Close">✕</button></div>
+    <iframe title="Bill" class="bill-frame"></iframe>
+    <div class="bill-actions"><button class="btn btn-primary btn-block" data-print>🖨️ Print or save as PDF</button></div>`;
+  d.querySelector('iframe').srcdoc = html;
+  d.onclick = (e) => {
+    if (e.target === d || e.target.closest('[data-x]')) d.close();
+    if (e.target.closest('[data-print]')) printReceipt(html);
+  };
+  d.showModal();
+}
+
 function renderRecent() {
   const list = recentOrders();
   $('#root').innerHTML = `<section class="track-hero"><h1>Your orders</h1><p>Orders placed from this device.</p></section>
@@ -142,6 +178,15 @@ async function refresh() {
     const { order, store, upi, cash } = await api(`/api/orders/${encodeURIComponent(token)}`);
     cashOk = !!cash;
     const sig = JSON.stringify(order);
+    if (lastStatus && order.status !== lastStatus && order.status !== 'new') {
+      chime(); // ring while the page is open
+      toast(headline(order)[0]);
+    }
+    lastStatus = order.status;
+    if (pushState === 'renew' && !['completed', 'cancelled'].includes(order.status)) {
+      pushState = 'on'; // permission was given before: register this order too
+      enablePush(`/api/orders/${encodeURIComponent(token)}/push`, false).then((s) => { pushState = s; }).catch(() => { pushState = 'default'; });
+    }
     if (sig !== last) { last = sig; render(order, store, upi); }
     clearTimeout(timer);
     if (!['completed', 'cancelled'].includes(order.status)) timer = setTimeout(refresh, 5000);
