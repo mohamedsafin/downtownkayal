@@ -9,11 +9,17 @@
   },
   "scripts": {
     "start": "node --disable-warning=ExperimentalWarning server.js",
-    "dev": "node --watch --disable-warning=ExperimentalWarning server.js"
+    "dev": "node --watch --disable-warning=ExperimentalWarning server.js",
+    "build:3d": "esbuild src/bucket3d.js --bundle --minify --format=esm --target=es2020 --outfile=public/js/bucket3d.js"
   },
   "dependencies": {
+    "compression": "^1.8.2",
     "express": "^4.21.2",
     "qrcode": "^1.5.4",
     "web-push": "^3.6.7"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "three": "^0.188.0"
   }
 }

@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import QRCode from 'qrcode';
+import compression from 'compression';
 import { db, getSettings, setSettings, getMenu, getItem, rowToOrder } from './db.js';
 import { vapidPublicKey, saveSubscription, orderChanged, sendTest } from './push.js';
 
@@ -40,6 +41,8 @@ const app = express();
 app.disable('x-powered-by');
 // Behind a hosting proxy (Render etc.) read the real visitor IP, so rate limits apply per customer
 if (process.env.RENDER || process.env.TRUST_PROXY) app.set('trust proxy', 1);
+// gzip pages, scripts and JSON; never the live order stream (it must flush instantly)
+app.use(compression({ filter: (req, res) => !req.path.endsWith('/stream') && compression.filter(req, res) }));
 app.use(express.json({ limit: '50kb' }));
 const pub = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public');
 app.use(express.static(pub, { extensions: ['html'] }));
@@ -352,7 +355,12 @@ app.get('/api/admin/stats', (_req, res) => {
   const top = db.prepare(`SELECT json_extract(j.value,'$.name') AS item, SUM(json_extract(j.value,'$.qty')) AS qty
     FROM orders, json_each(orders.items) j WHERE created_at >= ? AND status NOT IN ('pending_payment','cancelled')
     GROUP BY item ORDER BY qty DESC LIMIT 5`).all(istDayStart());
-  res.json({ ...q, top });
+  const cash = db.prepare(`SELECT COALESCE(SUM(total),0) AS v FROM orders WHERE created_at >= ? AND status NOT IN ('pending_payment','cancelled') AND payment_method = 'cash'`).get(istDayStart()).v;
+  // last 7 days, oldest first, for the sales chart
+  const dayQ = db.prepare(`SELECT COUNT(*) AS orders, COALESCE(SUM(total),0) AS revenue FROM orders
+    WHERE created_at >= ? AND created_at < ? AND status NOT IN ('pending_payment','cancelled')`);
+  const week = [6, 5, 4, 3, 2, 1, 0].map((d) => ({ start: istDayStart(d), ...dayQ.get(istDayStart(d), istDayStart(d - 1)) }));
+  res.json({ ...q, cash, top, week });
 });
 
 app.patch('/api/admin/orders/:id', (req, res) => {
@@ -393,11 +401,24 @@ app.patch('/api/admin/items/:id', (req, res) => {
   const image = b.image !== undefined ? (clean(b.image, 500) || null) : item.image;
   const tag = b.tag !== undefined ? (clean(b.tag, 20) || null) : item.tag;
   const description = b.description !== undefined ? (clean(b.description, 240) || null) : item.description;
-  db.prepare('UPDATE items SET name=?, variants=?, available=?, veg=?, image=?, tag=?, description=? WHERE id=?')
-    .run(name, JSON.stringify(variants), available ? 1 : 0, veg ? 1 : 0, image, tag, description, item.id);
+  const cat = b.category_id !== undefined ? db.prepare('SELECT id FROM categories WHERE id = ?').get(String(b.category_id))?.id : item.category_id;
+  if (!cat) return fail(res, 400, 'Unknown category');
+  db.prepare('UPDATE items SET name=?, variants=?, available=?, veg=?, image=?, tag=?, description=?, category_id=? WHERE id=?')
+    .run(name, JSON.stringify(variants), available ? 1 : 0, veg ? 1 : 0, image, tag, description, cat, item.id);
   if (image !== item.image) prunePhotos();
   broadcast('menu', {});
   res.json({ item: getItem(item.id) });
+});
+
+// New display order after drag and drop: ids in the order they should appear
+app.put('/api/admin/items/order', (req, res) => {
+  const ids = req.body?.ids;
+  if (!Array.isArray(ids) || ids.length > 500 || !ids.every(Number.isInteger)) return fail(res, 400, 'Invalid order');
+  const base = db.prepare('SELECT COALESCE(MIN(sort),0) AS m FROM items WHERE id IN (' + ids.map(() => '?').join(',') + ')').get(...ids).m;
+  const up = db.prepare('UPDATE items SET sort = ? WHERE id = ?');
+  ids.forEach((id, i) => up.run(base + i, id));
+  broadcast('menu', {});
+  res.json({ ok: true });
 });
 
 app.post('/api/admin/items', (req, res) => {

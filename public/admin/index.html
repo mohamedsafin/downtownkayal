@@ -2,10 +2,10 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Down Town · Admin</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Down Town · Kitchen</title>
   <meta name="robots" content="noindex">
-  <meta name="theme-color" content="#1c1514">
+  <meta name="theme-color" content="#ffffff">
   <link rel="icon" type="image/png" href="/img/icon-192.png">
   <link rel="apple-touch-icon" href="/img/icon-192.png">
   <link rel="manifest" href="/admin/manifest.webmanifest">
@@ -17,7 +17,7 @@
   <section class="login" id="login" hidden>
     <form class="login-card" id="loginForm">
       <img class="login-logo" src="/img/logo.png" alt="Down Town" width="150" height="100">
-      <h1>Kitchen &amp; Admin</h1>
+      <h1>Kitchen</h1>
       <p class="muted">Sign in to see and manage orders.</p>
       <label class="field"><span>Password</span><input type="password" id="pw" autocomplete="current-password" required></label>
       <button class="btn btn-primary btn-block">Sign in</button>
@@ -30,36 +30,52 @@
     <header class="a-top">
       <div class="a-brand"><img src="/img/logo.png" alt="Down Town" width="54" height="36"><span>Kitchen</span></div>
       <nav class="a-tabs" id="tabs">
-        <button data-tab="live" class="active"><span class="ti">📋</span>Orders <span class="badge" id="liveBadge">0</span></button>
+        <button data-tab="live" class="active"><span class="ti">📋</span>Orders<span class="badge zero" id="liveBadge">0</span></button>
         <button data-tab="history"><span class="ti">📊</span>Sales</button>
         <button data-tab="menu"><span class="ti">🍔</span>Menu</button>
         <button data-tab="settings"><span class="ti">⚙️</span>Settings</button>
       </nav>
-      <div class="a-right">
-        <label class="switch shop-open" title="Turn off to stop taking new orders"><input type="checkbox" id="openSwitch"><span></span><em id="openLabel">Open</em></label>
-        <button class="a-btn" id="soundBtn" title="New-order alert sound"></button>
-        <button class="a-btn" id="logoutBtn" title="Log out">Log out</button>
-        <span class="conn" id="conn" title="Live connection"></span>
+      <div class="a-status">
+        <label class="shop-open" title="Turn off to stop taking new orders"><input type="checkbox" id="openSwitch"><span class="knob"></span><em id="openLabel">Open</em></label>
+        <button class="pill-btn" id="soundBtn" title="New-order sound"></button>
+        <button class="pill-btn" id="alertBtn" title="Phone alerts for new orders"></button>
+        <span class="conn" id="conn" title="Live connection"><i></i><b class="sm-hide" id="connLabel">Connecting</b></span>
+        <button class="pill-btn lg-only" id="logoutBtn">Log out</button>
       </div>
     </header>
 
-    <div class="sound-banner" id="soundBanner" hidden>🔔 Tap here to turn on the new-order alert sound</div>
-    <div class="sound-banner push-banner" id="pushBanner" hidden>📲 Get new-order alerts on this phone, even when the screen is off. <u>Turn on</u></div>
+    <button class="new-banner" id="newBanner" hidden></button>
+    <div class="note-banner" id="soundBanner" hidden>🔔 Tap to turn on the order sound</div>
+    <div class="note-banner blue" id="pushBanner" hidden>📲 Ring this phone for new orders, even when locked. <u>Turn on</u></div>
 
     <main class="a-main">
+      <!-- ORDERS -->
       <section data-view="live">
-        <div class="board">
-          <div class="col col-new"><div class="col-head"><h2>New orders <span id="cNew">0</span></h2><p>Check the payment, then accept</p></div>
+        <div class="stage-tabs" id="stageTabs">
+          <button data-stage="new" class="active">New <b id="tNew">0</b></button>
+          <button data-stage="kitchen">Cooking <b id="tKitchen">0</b></button>
+          <button data-stage="ready">Ready <b id="tReady">0</b></button>
+        </div>
+        <div class="board" id="board" data-stage="new">
+          <div class="col col-new" data-col="new"><div class="col-head"><h2>New <span id="cNew">0</span></h2><p>Check the payment, then accept</p></div>
             <div class="col-body" id="colNew" data-empty="No new orders. You'll hear a sound when one arrives."></div></div>
-          <div class="col col-kitchen"><div class="col-head"><h2>Cooking <span id="cKitchen">0</span></h2><p>Tap "Food is ready" when done</p></div>
+          <div class="col col-kitchen" data-col="kitchen"><div class="col-head"><h2>Cooking <span id="cKitchen">0</span></h2><p>Tap “Food is ready” when done</p></div>
             <div class="col-body" id="colKitchen" data-empty="Nothing cooking right now."></div></div>
-          <div class="col col-ready"><div class="col-head"><h2>Ready <span id="cReady">0</span></h2><p>Hand over, serve or send for delivery</p></div>
+          <div class="col col-ready" data-col="ready"><div class="col-head"><h2>Ready <span id="cReady">0</span></h2><p>Hand over, serve or send out</p></div>
             <div class="col-body" id="colReady" data-empty="No orders waiting to go out."></div></div>
         </div>
       </section>
 
+      <!-- SALES -->
       <section data-view="history" hidden>
         <div class="stats" id="stats"></div>
+        <div class="sales-grid">
+          <div class="a-card chart-card">
+            <h3>Sales, last 7 days</h3>
+            <div class="bars" id="weekChart"></div>
+          </div>
+          <div class="a-card"><h3>Top items today</h3><ol class="top-items" id="topItems"></ol></div>
+        </div>
         <div class="a-card">
           <div class="a-card-head">
             <h3>Orders</h3>
@@ -71,76 +87,50 @@
         </div>
       </section>
 
+      <!-- MENU -->
       <section data-view="menu" hidden>
-        <div class="a-card add-card">
-          <div class="a-card-head"><h3>➕ Add a new item</h3></div>
-          <form class="add-form" id="addItem">
-            <label class="photo-pick" id="niPhoto" title="Add a photo">
-              <input type="file" accept="image/*" hidden>
-              <img alt="" hidden>
-              <span class="ph-empty"><b>📷</b>Add photo</span>
-              <span class="ph-busy" hidden>Uploading…</span>
-            </label>
-            <div class="add-fields">
-              <div class="form-2 tight">
-                <label class="field"><span>Category</span><select id="niCat" required></select></label>
-                <label class="field"><span>Item name</span><input id="niName" required maxlength="60" placeholder="e.g. Peri Peri Burger"></label>
-              </div>
-              <div class="field"><span>Price</span>
-                <div class="sizes-edit" id="niSizes"></div>
-                <button type="button" class="link-btn" id="niAddSize">+ Add another size (e.g. Small / Large)</button>
-              </div>
-              <label class="field"><span>Description <em>(optional)</em></span><textarea id="niDesc" rows="2" maxlength="240" placeholder="One line customers will see, e.g. Crispy chicken fillet with spicy peri peri mayo"></textarea></label>
-              <div class="add-row">
-                <div class="veg-pick" id="niVeg">
-                  <button type="button" data-veg="1" class="on"><span class="vmark"></span> Veg</button>
-                  <button type="button" data-veg="0"><span class="vmark nv"></span> Non-veg</button>
-                </div>
-                <label class="field tag-field"><input id="niTag" maxlength="20" placeholder="Badge (optional), e.g. New"></label>
-                <button class="btn btn-primary">Add to menu</button>
-              </div>
-            </div>
-          </form>
+        <div class="menu-bar">
+          <input type="search" id="menuSearch" placeholder="Search items" autocomplete="off" aria-label="Search items">
+          <button class="btn btn-primary" id="addItemBtn">+ Add item</button>
         </div>
-
-        <div class="menu-tools">
-          <input type="search" id="menuSearch" placeholder="🔍 Search items…" autocomplete="off">
-          <span class="muted small">Tap a photo to change it · switch off <b>In stock</b> when an item runs out</span>
-        </div>
+        <div class="cat-filter" id="catFilter"></div>
+        <p class="menu-hint">Tap an item to edit it. Tap 📷 to change the photo. Drag <b>⠿</b> to change the order.</p>
         <div id="menuEditor"></div>
       </section>
 
+      <!-- SETTINGS -->
       <section data-view="settings" hidden>
         <div class="settings-grid">
           <div class="a-card">
             <h3>Shop</h3>
-            <label class="row-switch"><span><b>Accepting orders</b><small>Turn off when closed or too busy</small></span><label class="switch"><input type="checkbox" data-set="is_open"><span></span></label></label>
-            <label class="row-switch"><span><b>Home delivery</b><small>Turn off if no rider is available</small></span><label class="switch"><input type="checkbox" data-set="delivery_enabled"><span></span></label></label>
+            <label class="row-switch"><span><b>Accepting orders</b><small>Turn off when closed or too busy</small></span><span class="switch"><input type="checkbox" data-set="is_open"><span></span></span></label>
+            <label class="row-switch"><span><b>Home delivery</b><small>Turn off if no rider is available</small></span><span class="switch"><input type="checkbox" data-set="delivery_enabled"><span></span></span></label>
             <div class="form-2">
-              <label class="field"><span>Delivery fee (₹)</span><input type="number" min="0" data-set="delivery_fee"></label>
-              <label class="field"><span>Free delivery above (₹)</span><input type="number" min="0" data-set="free_delivery_above"></label>
-              <label class="field"><span>Minimum delivery order (₹)</span><input type="number" min="0" data-set="min_delivery_order"></label>
-              <label class="field"><span>GST %</span><input type="number" min="0" max="28" step="0.5" data-set="gst_percent"></label>
+              <label class="field"><span>Delivery fee (₹)</span><input type="number" min="0" inputmode="numeric" data-set="delivery_fee"></label>
+              <label class="field"><span>Free delivery above (₹)</span><input type="number" min="0" inputmode="numeric" data-set="free_delivery_above"></label>
+              <label class="field"><span>Minimum delivery order (₹)</span><input type="number" min="0" inputmode="numeric" data-set="min_delivery_order"></label>
+              <label class="field"><span>GST added on top (%)</span><input type="number" min="0" max="28" step="0.5" data-set="gst_percent"></label>
             </div>
-            <button class="btn btn-primary" id="saveSettings">Save settings</button>
+            <p class="muted small">Your menu prices already include GST, so keep GST at 0.</p>
+            <button class="btn btn-primary" id="saveSettings">Save shop settings</button>
           </div>
           <div class="a-card">
             <h3>Payments</h3>
-            <p class="muted small">Customers pay your UPI ID from GPay, PhonePe or Paytm (no fees), then must enter the 12-digit transaction ID. Their order reaches you only after that. Check the money arrived, then tap <b>Payment received</b> on the order.</p>
+            <p class="muted small">Customers pay your UPI ID from GPay, PhonePe or Paytm (no fees), then enter the 12-digit transaction ID. Check the money arrived, then tap <b>Payment received</b> on the order.</p>
             <div class="form-2">
               <label class="field"><span>Your UPI ID</span><input data-set="upi_id" data-text placeholder="shopname@okaxis" autocomplete="off"></label>
               <label class="field"><span>Name shown to customers</span><input data-set="upi_name" data-text maxlength="50"></label>
             </div>
             <button class="btn btn-primary" id="saveUpi">Save UPI details</button>
-            <label class="row-switch" style="margin-top:10px"><span><b>Allow cash on delivery</b><small>For delivery orders only. Takeaway and dine-in are always paid by UPI first.</small></span><label class="switch"><input type="checkbox" data-set="cod_enabled"><span></span></label></label>
+            <label class="row-switch" style="margin-top:10px"><span><b>Allow cash on delivery</b><small>Delivery orders only. Takeaway and dine-in always pay by UPI first.</small></span><span class="switch"><input type="checkbox" data-set="cod_enabled"><span></span></span></label>
             <p class="muted small" id="rzpStatus" style="margin-top:12px"></p>
           </div>
           <div class="a-card">
             <h3>Alerts &amp; printing</h3>
             <p class="muted small">Turn on alerts on every phone or computer that should ring for new orders. Customers get their own updates when their order is accepted, ready and delivered.</p>
             <div class="push-row"><span id="pushStatus" class="muted small"></span><button class="btn btn-primary" id="pushBtn">Turn on alerts here</button><button class="btn btn-outline" id="pushTest">Send a test alert</button></div>
-            <label class="row-switch" style="margin-top:6px"><span><b>Print kitchen ticket when I accept an order</b><small>Works best on a computer connected to the bill printer. This setting is saved on this device only.</small></span><label class="switch"><input type="checkbox" id="autoKot"><span></span></label></label>
-            <p class="muted small" style="margin-top:10px">Each order card has <b>🧾 Kitchen ticket</b> and <b>🖨️ Customer bill</b> buttons. Bills for older orders are in <b>Sales</b>. Set the printer's paper size to 80 mm.</p>
+            <label class="row-switch" style="margin-top:6px"><span><b>Print kitchen ticket when I accept an order</b><small>Best on a computer connected to the bill printer. Saved on this device only.</small></span><span class="switch"><input type="checkbox" id="autoKot"><span></span></span></label>
+            <p class="muted small" style="margin-top:10px">Each order has <b>🧾 Kitchen ticket</b> and <b>🖨️ Bill</b> buttons. Bills for older orders are in <b>Sales</b>. Set the printer paper to 80 mm.</p>
           </div>
           <div class="a-card">
             <h3>Website QR code</h3>
@@ -148,7 +138,7 @@
               <img id="siteQr" alt="QR code that opens the website" width="140" height="140">
               <div>
                 <p class="muted">Scanning opens <b id="siteUrl"></b>. Put it on the counter, menu cards, bags and Instagram.</p>
-                <p class="qr-warn" id="qrWarn" hidden>⚠ You're on <b>localhost</b>, so this QR only works on this computer. Open the admin page on your live website (e.g. Render) to get the real QR.</p>
+                <p class="qr-warn" id="qrWarn" hidden>⚠ You're on <b>localhost</b>, so this QR only works on this computer. Open the admin page on your live website to get the real QR.</p>
                 <div class="qr-actions">
                   <a class="btn btn-primary" id="qrPng" download>⬇ Download PNG</a>
                   <a class="btn btn-outline" id="qrPoster" target="_blank">🖨 Print posters</a>
@@ -156,14 +146,53 @@
               </div>
             </div>
             <h3 style="margin-top:22px">Table QR codes</h3>
-            <p class="muted">Print one QR per table. Customers scan it and their table number is filled in automatically. <b>Print posters</b> above includes one poster per table.</p>
+            <p class="muted small">Print one QR per table. Customers scan it and their table number is filled in. <b>Print posters</b> above includes one poster per table.</p>
             <div class="form-2"><label class="field"><span>Number of tables</span><input type="number" id="tables" min="1" max="60" value="10"></label></div>
             <div class="table-links" id="tableLinks"></div>
+          </div>
+          <div class="a-card sm-only-block">
+            <h3>Account</h3>
+            <button class="btn btn-outline btn-block" id="logoutBtn2">Log out of this device</button>
           </div>
         </div>
       </section>
     </main>
   </div>
+
+  <!-- item editor: side panel on desktop, bottom sheet on phones -->
+  <dialog class="item-panel" id="itemPanel">
+    <form id="itemForm" method="dialog">
+      <div class="ip-head"><h2 id="ipTitle">Edit item</h2><button type="button" class="ip-x" data-close aria-label="Close">✕</button></div>
+      <div class="ip-body">
+        <label class="photo-pick big" id="ipPhoto" title="Add or change the photo">
+          <input type="file" accept="image/*" hidden>
+          <img alt="" hidden>
+          <span class="ph-empty"><b>📷</b>Add a photo</span>
+          <span class="ph-busy" hidden>Uploading…</span>
+          <span class="ph-edit">📷 Change photo</span>
+        </label>
+        <label class="field"><span>Item name</span><input id="ipName" required maxlength="60" placeholder="e.g. Peri Peri Burger"></label>
+        <label class="field"><span>Category</span><select id="ipCat"></select></label>
+        <div class="field"><span>Price</span>
+          <div class="sizes-edit" id="ipSizes"></div>
+          <button type="button" class="link-btn" id="ipAddSize">+ Add a size (e.g. 2 pcs / 5 pcs)</button>
+        </div>
+        <label class="field"><span>Description <em>(optional)</em></span><textarea id="ipDesc" rows="3" maxlength="240" placeholder="One line customers will see"></textarea></label>
+        <div class="field"><span>Type</span>
+          <div class="veg-pick" id="ipVeg">
+            <button type="button" data-veg="1"><span class="vmark"></span> Veg</button>
+            <button type="button" data-veg="0"><span class="vmark nv"></span> Non-veg</button>
+          </div>
+        </div>
+        <label class="field"><span>Badge <em>(optional)</em></span><input id="ipTag" maxlength="20" placeholder="e.g. New, Bestseller, Spicy"></label>
+        <label class="row-switch"><span><b>In stock</b><small>Switch off when it runs out today</small></span><span class="switch"><input type="checkbox" id="ipAvail" checked><span></span></span></label>
+      </div>
+      <div class="ip-foot">
+        <button type="button" class="del-link" id="ipDelete">Delete item</button>
+        <button class="btn btn-primary" id="ipSave">Save</button>
+      </div>
+    </form>
+  </dialog>
 
   <script type="module" src="/admin/admin.js"></script>
 </body>

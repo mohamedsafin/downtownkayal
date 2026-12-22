@@ -1,17 +1,10 @@
 import { $, $$, esc, money, toast, enablePush, pushSupported } from '/common.js';
 import { kotHTML, billHTML, printReceipt } from '/receipt.js';
 
-let store = null; // shop details for printed bills
-async function getStore() { store ??= (await fetch('/api/menu').then((r) => r.json())).store; return store; }
-async function printOrder(o, kind) {
-  const s = await getStore();
-  printReceipt(kind === 'kot' ? kotHTML(o, s) : billHTML(o, s));
-}
-const autoKot = () => localStorage.getItem('dt_autokot') === '1';
-
 const orders = new Map(); // id -> order (active ones)
 let settings = {};
 let soundOn = localStorage.getItem('dt_sound') !== '0';
+let pushState = 'default';
 let audio, es, ringTimer, tickTimer;
 
 async function api(path, opts = {}) {
@@ -22,9 +15,18 @@ async function api(path, opts = {}) {
   });
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && !path.endsWith('/login')) { showLogin(); throw new Error('Please log in'); }
-  if (!res.ok) throw new Error(data.error || 'Request failed');
+  if (!res.ok) throw new Error(data.error || 'Something went wrong. Please try again.');
   return data;
 }
+
+// ---------------- printing ----------------
+let store = null; // shop details for printed bills
+async function getStore() { store ??= (await fetch('/api/menu').then((r) => r.json())).store; return store; }
+async function printOrder(o, kind) {
+  const s = await getStore();
+  printReceipt(kind === 'kot' ? kotHTML(o, s) : billHTML(o, s));
+}
+const autoKot = () => localStorage.getItem('dt_autokot') === '1';
 
 // ---------------- auth ----------------
 function showLogin() {
@@ -37,11 +39,13 @@ $('#loginForm').addEventListener('submit', async (e) => {
   try {
     await api('/api/admin/login', { body: { password: $('#pw').value } });
     $('#pw').value = '';
-    unlockAudio(); // the login click counts as a user gesture
+    unlockAudio(); // the login tap counts as a user gesture
     start();
   } catch (err) { $('#loginErr').textContent = err.message; }
 });
-$('#logoutBtn').addEventListener('click', async () => { await api('/api/admin/logout', { body: {} }).catch(() => {}); showLogin(); });
+const logout = async () => { await api('/api/admin/logout', { body: {} }).catch(() => {}); showLogin(); };
+$('#logoutBtn').addEventListener('click', logout);
+$('#logoutBtn2').addEventListener('click', logout);
 
 // ---------------- sound ----------------
 function unlockAudio() {
@@ -59,6 +63,7 @@ function chime() {
     g.gain.exponentialRampToValueAtTime(0.0001, t + d + 0.5);
     o.connect(g).connect(audio.destination); o.start(t + d); o.stop(t + d + 0.55);
   });
+  navigator.vibrate?.([250, 120, 250]);
 }
 function syncSoundBtn() {
   $('#soundBtn').classList.toggle('off', !soundOn);
@@ -71,12 +76,15 @@ $('#soundBtn').addEventListener('click', () => {
 $('#soundBanner').addEventListener('click', () => { unlockAudio(); chime(); });
 
 // ---------------- live orders ----------------
-const ago = (t) => { const m = Math.floor((Date.now() - t) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : `${Math.floor(m / 60)}h ${m % 60}m ago`; };
+const mins = (t) => Math.floor((Date.now() - t) / 60000);
+const ago = (t) => { const m = mins(t); return m < 1 ? 'just now' : m < 60 ? `${m} min` : m < 1440 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${Math.floor(m / 1440)}d+`; };
+const waitCls = (t) => { const m = mins(t); return m < 10 ? 'ok' : m < 20 ? 'warn' : 'late'; };
 const typeName = { delivery: '🛵 Delivery', takeaway: '🛍️ Takeaway', dinein: '🍽️ Dine-in' };
+const typeChip = (o) => ({ delivery: '🛵 Delivery', takeaway: '🛍️ Parcel', dinein: `🍽️ Table ${esc(o.table_no || '?')}` })[o.type];
 
 function payBox(o) {
   const paid = o.payment_status === 'paid';
-  if (paid) return `<div class="o-paybox ok"><span>✓ ${{ upi: 'Paid by UPI', online: 'Paid online', cash: 'Paid' }[o.payment_method]}</span><b>${money(o.total)}</b></div>`;
+  if (paid) return `<div class="o-paybox ok"><span>✓ ${{ upi: 'Paid by UPI', online: 'Paid online', cash: 'Paid in cash' }[o.payment_method]}</span><b>${money(o.total)}</b></div>`;
   if (o.payment_method === 'upi') return `<div class="o-paybox check">
       <div><small>Check your UPI app for</small><b>${money(o.total)}</b>
         <div class="utr">Transaction ID <code>${esc(o.upi_ref || '—')}</code></div></div>
@@ -86,25 +94,30 @@ function payBox(o) {
 }
 
 function card(o, fresh) {
-  const late = o.status !== 'ready' && Date.now() - o.created_at > 20 * 60000;
-  const actions = {
-    new: `<button class="btn btn-primary grow" data-act="preparing">Accept order</button><button class="btn btn-danger-ghost" data-act="cancelled">Reject</button>`,
-    preparing: `<button class="btn btn-dark grow" data-act="ready">Food is ready</button>`,
-    ready: o.type === 'delivery' ? `<button class="btn btn-dark grow" data-act="out_for_delivery">Send for delivery</button>`
-      : `<button class="btn btn-green grow" data-act="completed">${o.type === 'dinein' ? 'Served to table' : 'Customer picked up'}</button>`,
-    out_for_delivery: `<button class="btn btn-green grow" data-act="completed">Delivered</button>`,
+  const main = {
+    new: `<button class="btn btn-primary big" data-act="preparing">Accept order</button>`,
+    preparing: `<button class="btn btn-dark big" data-act="ready">Food is ready</button>`,
+    ready: o.type === 'delivery' ? `<button class="btn btn-dark big" data-act="out_for_delivery">Send for delivery</button>`
+      : `<button class="btn btn-green big" data-act="completed">${o.type === 'dinein' ? 'Served to table' : 'Customer picked up'}</button>`,
+    out_for_delivery: `<button class="btn btn-green big" data-act="completed">Delivered</button>`,
   }[o.status] || '';
-  const where = o.type === 'dinein' ? `Table ${esc(o.table_no)}` : typeName[o.type].replace(/^\S+\s/, '');
-  return `<article class="ocard ${fresh ? 'fresh' : ''}" data-id="${o.id}">
-    <div class="o-top"><span class="o-code">#${esc(o.code)}</span><span class="o-type ${o.type}">${typeName[o.type].split(' ')[0]} ${where}</span>
-      <span class="o-time ${late ? 'late' : ''}" data-t="${o.created_at}">${ago(o.created_at)}</span></div>
-    <div class="o-who"><b>${esc(o.name)}</b><a class="o-call" href="tel:+91${esc(o.phone)}">📞 ${esc(o.phone)}</a></div>
-    ${o.address ? `<a class="o-addr" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(o.address)}" target="_blank" rel="noopener">📍 ${esc(o.address)}</a>` : ''}
-    <ul class="o-items">${o.items.map((l) => `<li><span class="q">${l.qty}</span><span>${esc(l.name)}${l.variant ? ` <small>${esc(l.variant)}</small>` : ''}</span></li>`).join('')}</ul>
+  return `<article class="ocard st-${o.status} ${fresh ? 'fresh' : ''}" data-id="${o.id}">
+    <div class="o-top">
+      <span class="o-code">#${esc(o.code)}</span>
+      <span class="o-type ${o.type}">${typeChip(o)}</span>
+      <span class="o-time w-${waitCls(o.created_at)}" data-t="${o.created_at}"><i></i>${ago(o.created_at)}</span>
+    </div>
+    ${o.status === 'out_for_delivery' ? '<div class="o-flag">🛵 Out for delivery</div>' : ''}
+    <ul class="o-items">${o.items.map((l) => `<li><span class="q">${l.qty}×</span><span>${esc(l.name)}${l.variant ? ` <small>${esc(l.variant)}</small>` : ''}</span></li>`).join('')}</ul>
     ${o.notes ? `<div class="o-note">📝 ${esc(o.notes)}</div>` : ''}
+    <div class="o-who"><b>${esc(o.name)}</b><a class="o-call" href="tel:+91${esc(o.phone)}">📞 Call</a></div>
+    ${o.address ? `<a class="o-addr" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(o.address)}" target="_blank" rel="noopener">📍 ${esc(o.address)}</a>` : ''}
     ${payBox(o)}
-    <div class="o-actions">${actions}</div>
-    <div class="o-print"><button data-print="kot">🧾 Kitchen ticket</button><button data-print="bill">🖨️ Customer bill</button></div>
+    <div class="o-actions">${main}</div>
+    <div class="o-print">
+      <button data-print="kot">🧾 KOT</button><button data-print="bill">🖨️ Bill</button>
+      ${['new', 'preparing'].includes(o.status) ? '<button class="o-reject" data-act="cancelled">Reject</button>' : ''}
+    </div>
   </article>`;
 }
 
@@ -115,12 +128,30 @@ function renderBoard() {
   const fill = (el, arr) => { $(el).innerHTML = arr.map((o) => card(o, freshIds.has(o.id))).join(''); };
   const n = col(['new']), k = col(['preparing']), r = col(['ready', 'out_for_delivery']);
   fill('#colNew', n); fill('#colKitchen', k); fill('#colReady', r);
-  $('#cNew').textContent = n.length; $('#cKitchen').textContent = k.length; $('#cReady').textContent = r.length;
+  $('#cNew').textContent = $('#tNew').textContent = n.length;
+  $('#cKitchen').textContent = $('#tKitchen').textContent = k.length;
+  $('#cReady').textContent = $('#tReady').textContent = r.length;
+  $('#tNew').parentElement.classList.toggle('alert', n.length > 0);
   const badge = $('#liveBadge');
   badge.textContent = n.length; badge.classList.toggle('zero', !n.length);
-  document.title = n.length ? `(${n.length}) New order! · Down Town` : 'Down Town · Admin';
+  // flashing banner until every new order is accepted
+  const nb = $('#newBanner');
+  nb.hidden = !n.length;
+  if (n.length) nb.innerHTML = `<span>🔔 ${n.length === 1 ? `New order #${esc(n[0].code)} · ${money(n[0].total)}` : `${n.length} new orders waiting`}</span><u>Tap to see</u>`;
+  document.title = n.length ? `(${n.length}) New order! · Down Town` : 'Down Town · Kitchen';
   freshIds = new Set();
 }
+
+function showStage(stage) {
+  $('#board').dataset.stage = stage;
+  $$('#stageTabs button').forEach((b) => b.classList.toggle('active', b.dataset.stage === stage));
+}
+$('#stageTabs').addEventListener('click', (e) => { const b = e.target.closest('[data-stage]'); if (b) showStage(b.dataset.stage); });
+$('#newBanner').addEventListener('click', () => {
+  unlockAudio();
+  $('[data-tab=live]').click(); showStage('new');
+  $('#colNew .ocard')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+});
 
 function upsert(o) {
   const isNew = o.status === 'new' && !orders.has(o.id);
@@ -134,7 +165,8 @@ function upsert(o) {
   renderBoard();
 }
 
-$('.board').addEventListener('click', async (e) => {
+const nextStage = { preparing: 'kitchen', ready: 'ready', out_for_delivery: 'ready' };
+$('#board').addEventListener('click', async (e) => {
   const pr = e.target.closest('[data-print]');
   if (pr) return printOrder(orders.get(+pr.closest('.ocard').dataset.id), pr.dataset.print);
   const b = e.target.closest('[data-act]');
@@ -143,22 +175,27 @@ $('.board').addEventListener('click', async (e) => {
   const act = b.dataset.act;
   if (act === 'cancelled' && !confirm(`Reject order #${o.code}? The customer will see it as cancelled.`)) return;
   if (act === 'preparing' && o.payment_method === 'upi' && o.payment_status !== 'paid'
-    && !confirm(`You haven't confirmed the ${money(o.total)} UPI payment for #${o.code} yet.
-
-Accept the order anyway?`)) return;
+    && !confirm(`You haven't confirmed the ${money(o.total)} UPI payment for #${o.code} yet.\n\nAccept the order anyway?`)) return;
   b.disabled = true;
   try {
     const { order } = await api(`/api/admin/orders/${o.id}`, { method: 'PATCH', body: act === 'paid' ? { paid: true } : { status: act } });
     upsert(order);
     if (act === 'preparing' && autoKot()) printOrder(order, 'kot');
+    // on phones, stay on "New" while more orders wait there
+    if (nextStage[act] && !(act === 'preparing' && [...orders.values()].some((x) => x.status === 'new'))) showStage(nextStage[act]);
+    if (act === 'completed') toast(`#${o.code} done ✓`);
   } catch (err) { toast(err.message, 'error'); b.disabled = false; }
 });
 
+function setConn(ok) {
+  $('#conn').classList.toggle('ok', ok);
+  $('#connLabel').textContent = ok ? 'Live' : 'Reconnecting';
+}
 function connect() {
   es?.close();
   es = new EventSource('/api/admin/stream');
-  es.onopen = () => { $('#conn').classList.add('ok'); loadActive(); };
-  es.onerror = () => $('#conn').classList.remove('ok');
+  es.onopen = () => { setConn(true); loadActive(); };
+  es.onerror = () => setConn(false);
   es.addEventListener('order', (e) => upsert(JSON.parse(e.data)));
   es.addEventListener('settings', (e) => { settings = JSON.parse(e.data); syncSettingsUI(); });
 }
@@ -176,25 +213,44 @@ $('#tabs').addEventListener('click', (e) => {
   if (!b) return;
   $$('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   $$('[data-view]').forEach((v) => (v.hidden = v.dataset.view !== b.dataset.tab));
+  scrollTo(0, 0);
   ({ history: loadHistory, menu: loadMenu, settings: loadSettings })[b.dataset.tab]?.();
 });
 
-// ---------------- sales / history ----------------
+// ---------------- sales ----------------
 let rangeDays = 0;
+let historyById = new Map();
 $('#range').addEventListener('click', (e) => {
   const b = e.target.closest('[data-days]'); if (!b) return;
   rangeDays = +b.dataset.days;
   $$('#range button').forEach((x) => x.classList.toggle('active', x === b));
   loadHistory();
 });
+
+const DAY = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+function weekChart(week) {
+  const max = Math.max(...week.map((d) => d.revenue), 1);
+  return week.map((d, i) => {
+    const day = new Date(d.start + 5.5 * 3600_000);
+    const name = i === week.length - 1 ? 'Today' : DAY[day.getUTCDay()];
+    const h = d.revenue ? Math.max(3, Math.round((d.revenue / max) * 100)) : 0;
+    const tip = `${name}: ${money(d.revenue)} from ${d.orders} order${d.orders === 1 ? '' : 's'}`;
+    return `<div class="bar ${i === week.length - 1 ? 'today' : ''}" tabindex="0" aria-label="${tip}" data-tip="${tip}">
+      ${i === week.length - 1 && d.revenue ? `<em>${money(d.revenue)}</em>` : ''}
+      <span style="height:${h}%"></span><small>${name}</small></div>`;
+  }).join('');
+}
+
 async function loadHistory() {
   const [s, { orders: list }] = await Promise.all([api('/api/admin/stats'), api(`/api/admin/orders?days=${rangeDays}`)]);
+  const upi = s.revenue - s.cash;
   $('#stats').innerHTML = `
-    <div class="stat"><small>Today's orders</small><b>${s.orders}</b><span>${s.delivery} delivery · ${s.takeaway} takeaway · ${s.dinein} dine-in</span></div>
-    <div class="stat"><small>Today's sales</small><b>${money(s.revenue)}</b><span>incl. delivery charges</span></div>
-    <div class="stat"><small>Paid by UPI / online</small><b>${money(s.online)}</b><span>${s.revenue ? Math.round((s.online / s.revenue) * 100) : 0}% of sales</span></div>
-    <div class="stat"><small>Avg. order</small><b>${money(s.orders ? Math.round(s.revenue / s.orders) : 0)}</b><span>per order today</span></div>
-    <div class="stat top"><small>Top items today</small>${s.top.length ? `<ol>${s.top.map((t) => `<li>${esc(t.item)} <span>× ${t.qty}</span></li>`).join('')}</ol>` : '<span>No sales yet</span>'}</div>`;
+    <div class="stat hero"><small>Today's sales</small><b>${money(s.revenue)}</b><span>${s.orders} order${s.orders === 1 ? '' : 's'} · avg ${money(s.orders ? Math.round(s.revenue / s.orders) : 0)}</span></div>
+    <div class="stat"><small>UPI / online</small><b>${money(upi)}</b><span>${s.revenue ? Math.round((upi / s.revenue) * 100) : 0}% of today</span></div>
+    <div class="stat"><small>Cash</small><b>${money(s.cash)}</b><span>${s.revenue ? Math.round((s.cash / s.revenue) * 100) : 0}% of today</span></div>
+    <div class="stat"><small>Order types today</small><b class="types">🛵 ${s.delivery} · 🛍️ ${s.takeaway} · 🍽️ ${s.dinein}</b><span>delivery · parcel · dine-in</span></div>`;
+  $('#weekChart').innerHTML = weekChart(s.week || []);
+  $('#topItems').innerHTML = s.top.length ? s.top.map((t) => `<li><span>${esc(t.item)}</span><b>× ${t.qty}</b></li>`).join('') : '<li class="muted">No sales yet today</li>';
   $('#ordersTable').innerHTML = `<thead><tr><th>Order</th><th>Time</th><th>Customer</th><th>Type</th><th>Items</th><th>Total</th><th>Payment</th><th>Status</th><th>Bill</th></tr></thead>
     <tbody>${list.map((o) => `<tr>
       <td data-l="Order"><b>#${esc(o.code)}</b></td>
@@ -203,19 +259,34 @@ async function loadHistory() {
       <td data-l="Type">${typeName[o.type]}${o.table_no ? ' T' + esc(o.table_no) : ''}</td>
       <td class="items" data-l="Items">${o.items.map((l) => `${l.qty}× ${esc(l.name)}${l.variant ? ` (${esc(l.variant)})` : ''}`).join(', ')}</td>
       <td data-l="Total"><b>${money(o.total)}</b></td>
-      <td data-l="Payment">${{ online: 'Online', upi: 'UPI' }[o.payment_method] || 'Cash'} <span class="paid-badge ${o.payment_status === 'paid' ? '' : 'unpaid'}">${o.payment_status}</span></td>
+      <td data-l="Payment">${{ online: 'Online', upi: 'UPI' }[o.payment_method] || 'Cash'} <span class="paid-badge ${o.payment_status === 'paid' ? '' : 'unpaid'}">${o.payment_status === 'paid' ? 'Paid' : 'Unpaid'}</span></td>
       <td data-l="Status"><span class="st ${o.status}">${o.status.replace(/_/g, ' ')}</span></td>
-      <td data-l="Bill"><button class="a-btn sm" data-bill="${o.id}">🖨️ Print</button></td></tr>`).join('') || '<tr><td colspan="9" class="muted">No orders in this period.</td></tr>'}</tbody>`;
+      <td data-l="Bill"><button class="pill-btn sm" data-bill="${o.id}">🖨️ Print</button></td></tr>`).join('') || '<tr><td colspan="9" class="muted">No orders in this period.</td></tr>'}</tbody>`;
   historyById = new Map(list.map((o) => [o.id, o]));
 }
-let historyById = new Map();
 $('#ordersTable').addEventListener('click', (e) => {
   const b = e.target.closest('[data-bill]');
   if (b) printOrder(historyById.get(+b.dataset.bill), 'bill');
 });
+// chart tooltip (hover on desktop, tap on phones)
+{
+  const tip = document.createElement('div'); tip.className = 'chart-tip'; tip.hidden = true; document.body.append(tip);
+  const show = (bar) => {
+    if (!bar) { tip.hidden = true; return; }
+    tip.textContent = bar.dataset.tip; tip.hidden = false;
+    const r = bar.querySelector('span').getBoundingClientRect(), t = tip.getBoundingClientRect();
+    tip.style.left = Math.min(innerWidth - t.width - 8, Math.max(8, r.left + r.width / 2 - t.width / 2)) + 'px';
+    tip.style.top = Math.max(8, r.top + scrollY - t.height - 10) + 'px';
+  };
+  $('#weekChart').addEventListener('pointerover', (e) => show(e.target.closest('.bar')));
+  $('#weekChart').addEventListener('pointerleave', () => show(null));
+  $('#weekChart').addEventListener('focusin', (e) => show(e.target.closest('.bar')));
+  $('#weekChart').addEventListener('focusout', () => show(null));
+}
 
-// ---------------- menu editor ----------------
+// ---------------- menu ----------------
 let menu = [];
+let catFilter = 'all';
 
 // Shrink a phone photo in the browser (max 1000px, JPEG) before uploading, so it stays fast for customers
 async function shrinkPhoto(file) {
@@ -246,139 +317,180 @@ function setPick(pick, url, busy = false) {
   pick.querySelector('.ph-busy').hidden = !busy;
 }
 
-const pickHTML = (url, cls = '') => `<label class="photo-pick ${cls} ${url ? 'has' : ''}" title="Tap to ${url ? 'change' : 'add'} the photo">
-  <input type="file" accept="image/*" hidden><img src="${url ? esc(url) : ''}" alt="" ${url ? '' : 'hidden'}>
-  <span class="ph-empty" ${url ? 'hidden' : ''}><b>📷</b>Add photo</span><span class="ph-busy" hidden>Uploading…</span><span class="ph-edit">📷 Change</span></label>`;
+const priceText = (i) => i.variants.map((v) => `${v.label ? esc(v.label) + ' ' : ''}₹${v.price}`).join(' · ');
+const rowHTML = (i) => `<div class="mrow ${i.available ? '' : 'off'}" data-id="${i.id}">
+  <button class="drag" aria-label="Drag to reorder ${esc(i.name)}" title="Drag to reorder">⠿</button>
+  <label class="thumb ${i.image ? 'has' : ''}" title="${i.image ? 'Change' : 'Add'} photo">
+    <input type="file" accept="image/*" hidden>
+    ${i.image ? `<img src="${esc(i.image)}" alt="" loading="lazy">` : ''}<span class="cam">📷</span>${i.image ? '' : '<em>Add photo</em>'}
+  </label>
+  <div class="mrow-main">
+    <b><span class="vmark ${i.veg ? '' : 'nv'}"></span>${esc(i.name)}${i.tag ? ` <span class="tag">${esc(i.tag)}</span>` : ''}</b>
+    <span class="prices">${priceText(i)}</span>
+  </div>
+  <label class="stock" title="In stock"><span class="switch"><input type="checkbox" class="av" ${i.available ? 'checked' : ''}><span></span></span><em>${i.available ? 'In stock' : 'Sold out'}</em></label>
+</div>`;
 
 async function loadMenu() {
   ({ menu } = await api('/api/admin/menu'));
-  const keep = $('#niCat').value;
-  $('#niCat').innerHTML = menu.map((c) => `<option value="${c.id}">${c.icon} ${esc(c.name)}</option>`).join('');
-  if (keep) $('#niCat').value = keep;
-  $('#menuEditor').innerHTML = menu.map((c) => `<div class="a-card menu-cat" data-cat="${c.id}"><h3>${c.icon} ${esc(c.name)} <span class="muted small">${c.items.length} items</span></h3>
-    ${c.items.map((i) => `<div class="mi ${i.available ? '' : 'off'}" data-id="${i.id}">
-      ${pickHTML(i.image, 'sm')}
-      <div class="mi-main">
-        <div class="mi-name"><button class="vbtn" data-veg="${i.veg ? 1 : 0}" title="Tap to switch veg / non-veg"><span class="vmark ${i.veg ? '' : 'nv'}"></span></button>
-          <input class="nm" value="${esc(i.name)}" maxlength="60" aria-label="Item name"></div>
-        <textarea class="ds" rows="2" maxlength="240" placeholder="Short description customers see">${esc(i.description || '')}</textarea>
-        <div class="mi-prices">${i.variants.map((v) => `<label>${v.label ? esc(v.label) + ' ' : ''}₹<input type="number" min="1" inputmode="numeric" data-label="${esc(v.label)}" value="${v.price}"></label>`).join('')}
-          <input class="tagin" placeholder="Badge (optional)" value="${esc(i.tag || '')}" maxlength="20"></div>
-      </div>
-      <div class="mi-side">
-        <label class="switch stock"><input type="checkbox" class="av" ${i.available ? 'checked' : ''}><span></span><em>${i.available ? 'In stock' : 'Sold out'}</em></label>
-        <button class="btn btn-primary save">Save changes</button>
-        <button class="del" title="Delete this item">🗑 Delete</button>
-      </div>
-    </div>`).join('')}</div>`).join('');
+  $('#catFilter').innerHTML = `<button data-cat="all">All</button>` + menu.map((c) => `<button data-cat="${c.id}">${c.icon} ${esc(c.name)}</button>`).join('');
+  $('#ipCat').innerHTML = menu.map((c) => `<option value="${c.id}">${c.icon} ${esc(c.name)}</option>`).join('');
+  $('#menuEditor').innerHTML = menu.map((c) => `<div class="a-card menu-cat" data-cat="${c.id}">
+    <h3>${c.icon} ${esc(c.name)} <span class="muted small">${c.items.length} item${c.items.length === 1 ? '' : 's'}</span></h3>
+    <div class="mlist">${c.items.map(rowHTML).join('') || '<p class="muted small">No items yet.</p>'}</div></div>`).join('');
   filterMenu();
 }
+const findItem = (id) => menu.flatMap((c) => c.items).find((i) => i.id === id);
 
 function filterMenu() {
   const q = $('#menuSearch').value.trim().toLowerCase();
+  $$('#catFilter button').forEach((b) => b.classList.toggle('active', b.dataset.cat === catFilter));
   $$('.menu-cat').forEach((card) => {
     let shown = 0;
-    $$('.mi', card).forEach((row) => { const hit = !q || row.querySelector('.nm').value.toLowerCase().includes(q); row.hidden = !hit; shown += hit; });
-    card.hidden = !shown;
+    $$('.mrow', card).forEach((row) => {
+      const hit = !q || findItem(+row.dataset.id)?.name.toLowerCase().includes(q);
+      row.hidden = !hit; shown += hit;
+    });
+    card.hidden = (catFilter !== 'all' && card.dataset.cat !== catFilter) || (q && !shown);
   });
 }
 $('#menuSearch').addEventListener('input', filterMenu);
+$('#catFilter').addEventListener('click', (e) => { const b = e.target.closest('[data-cat]'); if (b) { catFilter = b.dataset.cat; filterMenu(); } });
 
-$('#menuEditor').addEventListener('input', (e) => {
-  if (e.target.type === 'file' || e.target.classList.contains('av')) return;
-  e.target.closest('.mi')?.classList.add('dirty');
-});
 $('#menuEditor').addEventListener('change', async (e) => {
-  const row = e.target.closest('.mi'); if (!row) return;
-  if (e.target.type === 'file') {                     // new photo for an existing item → upload & save straight away
+  const row = e.target.closest('.mrow'); if (!row) return;
+  const id = +row.dataset.id;
+  if (e.target.type === 'file') { // quick photo change straight from the list
     const file = e.target.files[0]; if (!file) return;
-    const pick = e.target.closest('.photo-pick'), before = pick.querySelector('img').getAttribute('src');
-    setPick(pick, null, true);
+    const thumb = e.target.closest('.thumb'); thumb.classList.add('busy');
     try {
       const url = await uploadPhoto(file);
-      await api(`/api/admin/items/${row.dataset.id}`, { method: 'PATCH', body: { image: url } });
-      setPick(pick, url); toast('Photo updated');
-    } catch (err) { setPick(pick, before); toast(err.message, 'error'); }
-    e.target.value = '';
+      await api(`/api/admin/items/${id}`, { method: 'PATCH', body: { image: url } });
+      findItem(id).image = url;
+      row.outerHTML = rowHTML(findItem(id));
+      toast('Photo updated');
+    } catch (err) { toast(err.message, 'error'); thumb.classList.remove('busy'); }
     return;
   }
   if (!e.target.classList.contains('av')) return;
   try {
-    await api(`/api/admin/items/${row.dataset.id}`, { method: 'PATCH', body: { available: e.target.checked } });
+    await api(`/api/admin/items/${id}`, { method: 'PATCH', body: { available: e.target.checked } });
+    findItem(id).available = e.target.checked;
     row.classList.toggle('off', !e.target.checked);
-    e.target.parentElement.querySelector('em').textContent = e.target.checked ? 'In stock' : 'Sold out';
+    row.querySelector('.stock em').textContent = e.target.checked ? 'In stock' : 'Sold out';
     toast(e.target.checked ? 'Back in stock' : 'Marked sold out');
   } catch (err) { toast(err.message, 'error'); e.target.checked = !e.target.checked; }
 });
-$('#menuEditor').addEventListener('click', async (e) => {
-  const row = e.target.closest('.mi'); if (!row) return;
-  const id = row.dataset.id;
-  if (e.target.closest('.vbtn')) {
-    const b = e.target.closest('.vbtn'); const veg = b.dataset.veg !== '1';
-    b.dataset.veg = veg ? 1 : 0; b.firstElementChild.classList.toggle('nv', !veg); row.classList.add('dirty');
-  } else if (e.target.closest('.save')) {
-    const body = {
-      name: row.querySelector('.nm').value, description: row.querySelector('.ds').value, tag: row.querySelector('.tagin').value, veg: row.querySelector('.vbtn').dataset.veg === '1',
-      variants: $$('.mi-prices input[type=number]', row).map((inp) => ({ label: inp.dataset.label, price: +inp.value })),
-    };
-    try { await api(`/api/admin/items/${id}`, { method: 'PATCH', body }); row.classList.remove('dirty'); toast('Saved'); }
-    catch (err) { toast(err.message, 'error'); }
-  } else if (e.target.closest('.del')) {
-    if (!confirm(`Delete "${row.querySelector('.nm').value}" from the menu?\n\nTip: to hide it for today only, switch off "In stock" instead.`)) return;
-    await api(`/api/admin/items/${id}`, { method: 'DELETE' }).then(() => { row.remove(); toast('Item deleted'); }, (err) => toast(err.message, 'error'));
-  }
+$('#menuEditor').addEventListener('click', (e) => {
+  const row = e.target.closest('.mrow');
+  if (!row || e.target.closest('.thumb, .stock, .drag')) return;
+  openEditor(findItem(+row.dataset.id));
+});
+$('#addItemBtn').addEventListener('click', () => openEditor(null));
+
+// ---- drag to reorder (works with mouse and touch) ----
+$('#menuEditor').addEventListener('pointerdown', (e) => {
+  const handle = e.target.closest('.drag'); if (!handle) return;
+  e.preventDefault();
+  const row = handle.closest('.mrow'), list = row.parentElement;
+  const before = $$('.mrow', list).map((r) => r.dataset.id).join();
+  row.classList.add('dragging');
+  handle.setPointerCapture(e.pointerId);
+  const move = (ev) => {
+    const others = $$('.mrow:not(.dragging)', list);
+    const after = others.find((r) => { const b = r.getBoundingClientRect(); return ev.clientY < b.top + b.height / 2; });
+    after ? list.insertBefore(row, after) : list.append(row);
+    // keep the row in view near the screen edges
+    if (ev.clientY < 90) scrollBy(0, -12); else if (ev.clientY > innerHeight - 110) scrollBy(0, 12);
+  };
+  const up = async () => {
+    handle.removeEventListener('pointermove', move); handle.removeEventListener('pointerup', up); handle.removeEventListener('pointercancel', up);
+    row.classList.remove('dragging');
+    const ids = $$('.mrow', list).map((r) => +r.dataset.id);
+    if (ids.join() === before) return;
+    try {
+      await api('/api/admin/items/order', { method: 'PUT', body: { ids } });
+      const cat = menu.find((c) => c.id === list.closest('.menu-cat').dataset.cat);
+      cat.items.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id));
+      toast('Order saved');
+    } catch (err) { toast(err.message, 'error'); loadMenu(); }
+  };
+  handle.addEventListener('pointermove', move); handle.addEventListener('pointerup', up); handle.addEventListener('pointercancel', up);
 });
 
-// ---- add a new item ----
-let niImage = null;
-const sizeRow = (label = '', price = '') => `<div class="size-row"><input class="sz-label" placeholder="Size name (optional)" maxlength="20" value="${esc(label)}">
+// ---- item editor panel (add + edit) ----
+let editing = null, ipImage = null;
+const sizeRow = (label = '', price = '') => `<div class="size-row"><input class="sz-label" placeholder="Size, e.g. 2 pcs" maxlength="20" value="${esc(label)}">
   <label class="sz-price">₹<input type="number" min="1" inputmode="numeric" placeholder="Price" value="${price}"></label>
-  <button type="button" class="sz-del" title="Remove this size">✕</button></div>`;
-function resetAddForm() {
-  $('#niName').value = ''; $('#niDesc').value = ''; $('#niTag').value = '';
-  $('#niSizes').innerHTML = sizeRow();
-  niImage = null; setPick($('#niPhoto'), null);
-  syncSizes();
-}
+  <button type="button" class="sz-del" aria-label="Remove this size">✕</button></div>`;
 function syncSizes() {
-  const rows = $$('#niSizes .size-row');
+  const rows = $$('#ipSizes .size-row');
   rows.forEach((r) => { r.querySelector('.sz-del').hidden = rows.length === 1; r.querySelector('.sz-label').hidden = rows.length === 1; });
 }
-$('#niAddSize').addEventListener('click', () => {
-  $('#niSizes').insertAdjacentHTML('beforeend', sizeRow()); syncSizes();
-  $$('#niSizes .sz-label').forEach((el, i) => { if (!el.value && i === 0) el.placeholder = 'e.g. Small'; });
-  $$('#niSizes .sz-label').at(-1).focus();
+function setVeg(v) { $$('#ipVeg button').forEach((b) => b.classList.toggle('on', b.dataset.veg === (v ? '1' : '0'))); }
+function openEditor(item) {
+  editing = item;
+  $('#ipTitle').textContent = item ? 'Edit item' : 'Add a new item';
+  $('#ipName').value = item?.name || '';
+  $('#ipCat').value = item?.category_id || (catFilter !== 'all' ? catFilter : menu[0]?.id);
+  $('#ipDesc').value = item?.description || '';
+  $('#ipTag').value = item?.tag || '';
+  $('#ipAvail').checked = item ? item.available : true;
+  setVeg(item ? item.veg : true);
+  $('#ipSizes').innerHTML = (item?.variants || [{ label: '', price: '' }]).map((v) => sizeRow(v.label, v.price)).join('');
+  syncSizes();
+  ipImage = item?.image || null; setPick($('#ipPhoto'), ipImage);
+  $('#ipDelete').hidden = !item;
+  $('#ipSave').textContent = item ? 'Save changes' : 'Add to menu';
+  $('#itemPanel').showModal();
+  $('.ip-body').scrollTop = 0;
+}
+$('#ipAddSize').addEventListener('click', () => {
+  $('#ipSizes').insertAdjacentHTML('beforeend', sizeRow()); syncSizes();
+  $$('#ipSizes .sz-label').at(-1).focus();
 });
-$('#niSizes').addEventListener('click', (e) => { if (e.target.closest('.sz-del')) { e.target.closest('.size-row').remove(); syncSizes(); } });
-$('#niVeg').addEventListener('click', (e) => {
-  const b = e.target.closest('[data-veg]'); if (!b) return;
-  $$('#niVeg button').forEach((x) => x.classList.toggle('on', x === b));
-});
-$('#niPhoto input').addEventListener('change', async (e) => {
+$('#ipSizes').addEventListener('click', (e) => { if (e.target.closest('.sz-del')) { e.target.closest('.size-row').remove(); syncSizes(); } });
+$('#ipVeg').addEventListener('click', (e) => { const b = e.target.closest('[data-veg]'); if (b) setVeg(b.dataset.veg === '1'); });
+$('#ipPhoto input').addEventListener('change', async (e) => {
   const file = e.target.files[0]; if (!file) return;
-  setPick($('#niPhoto'), null, true);
-  try { niImage = await uploadPhoto(file); setPick($('#niPhoto'), niImage); }
-  catch (err) { niImage = null; setPick($('#niPhoto'), null); toast(err.message, 'error'); }
+  const before = ipImage;
+  setPick($('#ipPhoto'), null, true);
+  try { ipImage = await uploadPhoto(file); setPick($('#ipPhoto'), ipImage); }
+  catch (err) { ipImage = before; setPick($('#ipPhoto'), before); toast(err.message, 'error'); }
   e.target.value = '';
 });
-$('#addItem').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const rows = $$('#niSizes .size-row');
-  const variants = rows.map((r) => ({ label: rows.length > 1 ? r.querySelector('.sz-label').value.trim() : '', price: +r.querySelector('.sz-price input').value }));
-  if (variants.some((v) => !(v.price > 0))) return toast('Please enter a price for every size', 'error');
-  if (rows.length > 1 && variants.some((v) => !v.label)) return toast('Please name each size (e.g. Small, Large)', 'error');
-  const btn = e.submitter; if (btn) btn.disabled = true;
-  try {
-    await api('/api/admin/items', { body: {
-      category_id: $('#niCat').value, name: $('#niName').value, description: $('#niDesc').value, tag: $('#niTag').value,
-      veg: $('#niVeg .on').dataset.veg === '1', image: niImage, variants,
-    } });
-    toast(`"${$('#niName').value}" added to the menu`);
-    resetAddForm(); loadMenu();
-  } catch (err) { toast(err.message, 'error'); }
-  if (btn) btn.disabled = false;
+$('#itemPanel').addEventListener('click', (e) => {
+  if (e.target === $('#itemPanel') || e.target.closest('[data-close]')) $('#itemPanel').close();
 });
-resetAddForm();
+$('#itemForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const rows = $$('#ipSizes .size-row');
+  const variants = rows.map((r) => ({ label: rows.length > 1 ? r.querySelector('.sz-label').value.trim() : '', price: +r.querySelector('.sz-price input').value }));
+  if (!$('#ipName').value.trim()) return toast('Please enter the item name', 'error');
+  if (variants.some((v) => !(v.price > 0))) return toast('Please enter a price for every size', 'error');
+  if (rows.length > 1 && variants.some((v) => !v.label)) return toast('Please name each size (e.g. 2 pcs, 5 pcs)', 'error');
+  const body = {
+    category_id: $('#ipCat').value, name: $('#ipName').value, description: $('#ipDesc').value, tag: $('#ipTag').value,
+    veg: $('#ipVeg .on')?.dataset.veg === '1', image: ipImage, variants, available: $('#ipAvail').checked,
+  };
+  const btn = $('#ipSave'); btn.disabled = true;
+  try {
+    if (editing) await api(`/api/admin/items/${editing.id}`, { method: 'PATCH', body });
+    else {
+      const { item } = await api('/api/admin/items', { body });
+      if (!body.available) await api(`/api/admin/items/${item.id}`, { method: 'PATCH', body: { available: false } });
+    }
+    $('#itemPanel').close();
+    toast(editing ? 'Saved' : `"${body.name}" added to the menu`);
+    loadMenu();
+  } catch (err) { toast(err.message, 'error'); }
+  btn.disabled = false;
+});
+$('#ipDelete').addEventListener('click', async () => {
+  if (!editing || !confirm(`Delete "${editing.name}" from the menu?\n\nTip: to hide it for today only, switch off "In stock" instead.`)) return;
+  try { await api(`/api/admin/items/${editing.id}`, { method: 'DELETE' }); $('#itemPanel').close(); toast('Item deleted'); loadMenu(); }
+  catch (err) { toast(err.message, 'error'); }
+});
 
 // ---------------- settings ----------------
 function syncSettingsUI() {
@@ -394,7 +506,7 @@ async function loadSettings() {
   const r = await api('/api/admin/settings');
   settings = r.settings; syncSettingsUI();
   $('#rzpStatus').innerHTML = r.razorpay
-    ? '<span class="paid-badge">RAZORPAY ON</span> Online card / UPI payments through Razorpay are also available.'
+    ? '<span class="paid-badge">Razorpay on</span> Online card / UPI payments through Razorpay are also available.'
     : 'Razorpay is not connected, so it is hidden from customers.';
   renderTableLinks();
 }
@@ -432,28 +544,9 @@ $('#tableLinks').addEventListener('click', (e) => {
   if (u) navigator.clipboard.writeText(u).then(() => toast('Link copied'));
 });
 
-// ---------------- boot ----------------
-async function start() {
-  $('#login').hidden = true; $('#app').hidden = false;
-  syncSoundBtn();
-  if (!audio || audio.state !== 'running') $('#soundBanner').hidden = !soundOn;
-  syncPrintUI();
-  enablePush('/api/admin/push', false).then(syncPushUI).catch(() => syncPushUI('error'));
-  await loadSettings().catch(() => {});
-  connect();
-  // keep "x min ago" fresh, and re-ring while new orders are waiting
-  clearInterval(tickTimer); clearInterval(ringTimer);
-  tickTimer = setInterval(() => $$('.o-time').forEach((el) => (el.textContent = ago(+el.dataset.t))), 30_000);
-  ringTimer = setInterval(() => { if ([...orders.values()].some((o) => o.status === 'new')) chime(); }, 12_000);
-}
-
-(async () => {
-  const { admin } = await fetch('/api/admin/me').then((r) => r.json());
-  admin ? start() : showLogin();
-})();
-
-// ---------------- phone alerts (push) & printing ----------------
+// ---------------- phone alerts (push) ----------------
 function syncPushUI(state) {
+  pushState = state;
   const msg = {
     on: '✓ Alerts are on for this device.',
     default: 'Alerts are off on this device.',
@@ -462,18 +555,48 @@ function syncPushUI(state) {
     error: 'Could not turn on alerts. Check your internet and try again.',
   };
   $('#pushStatus').textContent = msg[state] || '';
-  $('#pushBtn').hidden = state === 'on' || state === 'unsupported' || state === 'denied';
+  $('#pushBtn').hidden = ['on', 'unsupported', 'denied'].includes(state);
   $('#pushTest').hidden = state !== 'on';
   $('#pushBanner').hidden = !(state === 'default' && pushSupported());
+  const ab = $('#alertBtn');
+  ab.classList.toggle('off', state !== 'on');
+  ab.innerHTML = state === 'on' ? '📲<span class="sm-hide"> Alerts on</span>' : '📵<span class="sm-hide"> Alerts off</span>';
 }
 async function turnOnPush() {
   try { syncPushUI(await enablePush('/api/admin/push', true)); } catch { syncPushUI('error'); }
 }
 $('#pushBtn').addEventListener('click', turnOnPush);
 $('#pushBanner').addEventListener('click', turnOnPush);
+$('#alertBtn').addEventListener('click', () => {
+  if (pushState === 'on') { $('[data-tab=settings]').click(); toast('Alerts are on. Use "Send a test alert" to check.'); }
+  else if (pushState === 'default' || pushState === 'error') turnOnPush();
+  else { $('[data-tab=settings]').click(); }
+});
 $('#pushTest').addEventListener('click', async () => {
   try { await api('/api/admin/push/test', { body: {} }); toast('Test alert sent. It should appear in a few seconds.'); }
   catch (err) { toast(err.message, 'error'); }
 });
-function syncPrintUI() { $('#autoKot').checked = autoKot(); }
 $('#autoKot').addEventListener('change', (e) => localStorage.setItem('dt_autokot', e.target.checked ? '1' : '0'));
+
+// ---------------- boot ----------------
+async function start() {
+  $('#login').hidden = true; $('#app').hidden = false;
+  syncSoundBtn(); syncPushUI(pushSupported() ? (Notification.permission === 'denied' ? 'denied' : 'default') : 'unsupported');
+  $('#autoKot').checked = autoKot();
+  if (!audio || audio.state !== 'running') $('#soundBanner').hidden = !soundOn;
+  enablePush('/api/admin/push', false).then(syncPushUI).catch(() => syncPushUI('error'));
+  await loadSettings().catch(() => {});
+  connect();
+  // keep the waiting times fresh, and re-ring while new orders are waiting
+  clearInterval(tickTimer); clearInterval(ringTimer);
+  tickTimer = setInterval(() => $$('.o-time').forEach((el) => {
+    el.className = `o-time w-${waitCls(+el.dataset.t)}`;
+    el.lastChild.textContent = ago(+el.dataset.t);
+  }), 20_000);
+  ringTimer = setInterval(() => { if ([...orders.values()].some((o) => o.status === 'new')) chime(); }, 12_000);
+}
+
+(async () => {
+  const { admin } = await fetch('/api/admin/me').then((r) => r.json());
+  admin ? start() : showLogin();
+})();
