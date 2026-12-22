@@ -21,6 +21,8 @@ if (usingPostgres) {
   // Supabase's pooler uses its own certificate authority; DATABASE_SSL=no-verify accepts it
   const noVerify = process.env.DATABASE_SSL === 'no-verify';
   if (noVerify) url.searchParams.delete('sslmode');
+  // 'require' already means full certificate checks in this driver; say so to avoid its warning
+  else if (url.searchParams.get('sslmode') === 'require') url.searchParams.set('sslmode', 'verify-full');
   pool = new pg.Pool({
     connectionString: url.toString(),
     max: 5,
