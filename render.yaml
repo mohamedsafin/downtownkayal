@@ -15,3 +15,11 @@ services:
         sync: false          # Render asks you for this when you create the service
       - key: SESSION_SECRET
         generateValue: true
+      # Postgres connection string (Neon or Supabase) so orders, menu changes and photos survive restarts
+      - key: DATABASE_URL
+        sync: false
+      # Keys for phone alerts; keep them fixed so alerts survive restarts
+      - key: VAPID_PUBLIC_KEY
+        sync: false
+      - key: VAPID_PRIVATE_KEY
+        sync: false

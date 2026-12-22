@@ -4,10 +4,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import QRCode from 'qrcode';
 import compression from 'compression';
-import { db, getSettings, setSettings, getMenu, getItem, rowToOrder } from './db.js';
+import { db, usingPostgres, getSettings, setSettings, getMenu, getItem, rowToOrder } from './db.js';
 import { vapidPublicKey, saveSubscription, orderChanged, sendTest } from './push.js';
-
-try { process.loadEnvFile(); } catch { /* no .env file — use defaults */ }
 
 const PORT = Number(process.env.PORT) || 3000;
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'downtown123';
@@ -39,6 +37,13 @@ const FLOW = {
 
 const app = express();
 app.disable('x-powered-by');
+// Route handlers are async (database calls); pass their errors to the error handler instead of crashing
+for (const m of ['get', 'post', 'put', 'patch', 'delete']) {
+  const orig = app[m].bind(app);
+  app[m] = (route, ...fns) => (fns.length ? orig(route, ...fns.map((fn) => (fn.length < 4
+    ? (req, res, next) => { try { Promise.resolve(fn(req, res, next)).catch(next); } catch (e) { next(e); } }
+    : fn))) : orig(route));
+}
 // Behind a hosting proxy (Render etc.) read the real visitor IP, so rate limits apply per customer
 if (process.env.RENDER || process.env.TRUST_PROXY) app.set('trust proxy', 1);
 // gzip pages, scripts and JSON; never the live order stream (it must flush instantly)
@@ -54,22 +59,23 @@ const streams = new Set();
 function broadcast(event, data) {
   const msg = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
   for (const res of streams) res.write(msg);
-  if (event === 'order') orderChanged(data); // phone notifications
+  if (event === 'order') orderChanged(data).catch((e) => console.warn('push:', e.message)); // phone notifications
 }
-const getOrderById = (id) => rowToOrder(db.prepare('SELECT * FROM orders WHERE id = ?').get(id));
-const getOrderByToken = (t) => rowToOrder(db.prepare('SELECT * FROM orders WHERE token = ?').get(t));
+const getOrderById = async (id) => (Number.isInteger(Number(id)) ? rowToOrder(await db.get('SELECT * FROM orders WHERE id = ?', Number(id))) : null);
+const getOrderByToken = async (t) => rowToOrder(await db.get('SELECT * FROM orders WHERE token = ?', String(t)));
 
 // Uploaded menu photos
-app.get('/img/u/:id', (req, res) => {
-  const p = db.prepare('SELECT mime, data FROM photos WHERE id = ?').get(Number(req.params.id));
+app.get('/img/u/:id', async (req, res) => {
+  const id = Number(req.params.id);
+  const p = Number.isInteger(id) ? await db.get('SELECT mime, data FROM photos WHERE id = ?', id) : null;
   if (!p) return res.status(404).end();
   res.type(p.mime).set('Cache-Control', 'public, max-age=31536000, immutable').send(Buffer.from(p.data));
 });
 
 // ---------- public API ----------
-app.get('/api/menu', (_req, res) => {
-  const s = getSettings();
-  res.json({ store: STORE, settings: s, payments: { byType: Object.fromEntries(['delivery', 'takeaway', 'dinein'].map((t) => [t, payMethods(s, t)])), demo: !RAZORPAY }, menu: getMenu() });
+app.get('/api/menu', async (_req, res) => {
+  const s = await getSettings();
+  res.json({ store: STORE, settings: s, payments: { byType: Object.fromEntries(['delivery', 'takeaway', 'dinein'].map((t) => [t, payMethods(s, t)])), demo: !RAZORPAY }, menu: await getMenu() });
 });
 
 const hits = new Map();
@@ -82,8 +88,8 @@ function rateLimit(req, res, next) {
 
 const clean = (v, max) => String(v ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, max);
 
-app.post('/api/orders', rateLimit, (req, res) => {
-  const s = getSettings();
+app.post('/api/orders', rateLimit, async (req, res) => {
+  const s = await getSettings();
   if (!s.is_open) return fail(res, 400, 'Sorry, we are not taking orders right now.');
   const b = req.body || {};
   const type = b.type;
@@ -103,7 +109,7 @@ app.post('/api/orders', rateLimit, (req, res) => {
   if (!Array.isArray(b.items) || b.items.length === 0 || b.items.length > 60) return fail(res, 400, 'Your cart is empty.');
   const lines = [];
   for (const it of b.items) {
-    const item = getItem(Number(it.id));
+    const item = await getItem(Number(it.id));
     const v = item?.variants[Number(it.v) || 0];
     const qty = Math.floor(Number(it.qty));
     if (!item || !v) return fail(res, 400, 'Some items in your cart are no longer on the menu. Please refresh.');
@@ -122,12 +128,12 @@ app.post('/api/orders', rateLimit, (req, res) => {
   if (!payMethods(s, type).includes(payment_method)) return fail(res, 400, 'Please choose an available payment option.');
   const now = Date.now();
   const token = crypto.randomBytes(12).toString('base64url');
-  const r = db.prepare(`INSERT INTO orders (token, type, table_no, name, phone, address, notes, items, subtotal, gst, delivery_fee, total,
-      payment_method, payment_status, status, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-    .run(token, type, type === 'dinein' ? table : null, name, phone, type === 'delivery' ? address : null, notes || null,
+  const id = await db.insert(`INSERT INTO orders (token, type, table_no, name, phone, address, notes, items, subtotal, gst, delivery_fee, total,
+      payment_method, payment_status, status, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    token, type, type === 'dinein' ? table : null, name, phone, type === 'delivery' ? address : null, notes || null,
       JSON.stringify(lines), subtotal, gst, delivery_fee, total, payment_method, 'unpaid',
       payment_method === 'cash' ? 'new' : 'pending_payment', now, now);
-  const order = getOrderById(r.lastInsertRowid);
+  const order = await getOrderById(id);
   if (order.status === 'new') broadcast('order', order);
   res.json({ token, code: order.code, status: order.status });
 });
@@ -148,10 +154,10 @@ function publicOrder(o) {
   return { ...rest, phone: phone ? `••••••${phone.slice(-4)}` : null };
 }
 
-app.get('/api/orders/:token', (req, res) => {
-  const o = getOrderByToken(req.params.token);
+app.get('/api/orders/:token', async (req, res) => {
+  const o = await getOrderByToken(req.params.token);
   if (!o) return fail(res, 404, 'Order not found');
-  const s = getSettings();
+  const s = await getSettings();
   const upi = o.payment_method === 'upi' && o.status === 'pending_payment' && s.upi_id
     ? { id: s.upi_id, name: s.upi_name, link: upiLink(o, s) } : null;
   res.json({ order: publicOrder(o), store: STORE, upi, cash: payMethods(s, o.type).includes('cash') });
@@ -166,16 +172,16 @@ function upiLink(o, s) {
 
 // ---- push notifications ----
 app.get('/api/push/key', (_req, res) => res.json({ key: vapidPublicKey }));
-app.post('/api/orders/:token/push', (req, res) => {
-  const o = getOrderByToken(req.params.token);
+app.post('/api/orders/:token/push', async (req, res) => {
+  const o = await getOrderByToken(req.params.token);
   if (!o) return fail(res, 404, 'Order not found');
-  const err = saveSubscription(req.body?.subscription, 'order', o.token);
+  const err = await saveSubscription(req.body?.subscription, 'order', o.token);
   err ? fail(res, 400, err) : res.json({ ok: true });
 });
 
 app.get('/api/orders/:token/upi-qr.svg', async (req, res) => {
-  const o = getOrderByToken(req.params.token);
-  const s = getSettings();
+  const o = await getOrderByToken(req.params.token);
+  const s = await getSettings();
   if (!o || o.payment_method !== 'upi' || !s.upi_id) return res.status(404).end();
   const svg = await QRCode.toString(upiLink(o, s), { type: 'svg', margin: 1, errorCorrectionLevel: 'M', color: { dark: '#17110f', light: '#ffffff' } });
   res.type('image/svg+xml').set('Cache-Control', 'no-store').send(svg);
@@ -183,22 +189,22 @@ app.get('/api/orders/:token/upi-qr.svg', async (req, res) => {
 
 // Customer has paid and entered the UPI transaction ID (UTR) → only now does the order reach the kitchen,
 // marked UNPAID until staff see the money in their UPI app.
-app.post('/api/orders/:token/upi-done', (req, res) => {
-  const o = getOrderByToken(req.params.token);
+app.post('/api/orders/:token/upi-done', async (req, res) => {
+  const o = await getOrderByToken(req.params.token);
   if (!o || o.payment_method !== 'upi' || o.status !== 'pending_payment') return fail(res, 400, 'Not possible for this order');
   const ref = String(req.body?.ref || '').replace(/\s/g, '');
   if (!/^\d{12}$/.test(ref)) return fail(res, 400, 'Enter the 12-digit UPI transaction ID from your payment app.');
-  if (db.prepare('SELECT 1 FROM orders WHERE upi_ref = ? AND id != ?').get(ref, o.id))
+  if (await db.get('SELECT 1 AS x FROM orders WHERE upi_ref = ? AND id != ?', ref, o.id))
     return fail(res, 400, 'This transaction ID was already used for another order. Please check and try again.');
   const now = Date.now();
-  db.prepare(`UPDATE orders SET status = 'new', upi_ref = ?, created_at = ?, updated_at = ? WHERE id = ?`).run(ref, now, now, o.id);
-  broadcast('order', getOrderById(o.id));
+  await db.run(`UPDATE orders SET status = 'new', upi_ref = ?, created_at = ?, updated_at = ? WHERE id = ?`, ref, now, now, o.id);
+  broadcast('order', await getOrderById(o.id));
   res.json({ ok: true });
 });
 
 // Start (or resume) online payment for a pending order
 app.post('/api/orders/:token/pay', async (req, res) => {
-  const o = getOrderByToken(req.params.token);
+  const o = await getOrderByToken(req.params.token);
   if (!o) return fail(res, 404, 'Order not found');
   if (o.status !== 'pending_payment') return fail(res, 400, 'This order does not need payment.');
   if (!RAZORPAY) return res.json({ mode: 'demo', amount: o.total, code: o.code });
@@ -213,7 +219,7 @@ app.post('/api/orders/:token/pay', async (req, res) => {
       const data = await r.json();
       if (!r.ok) throw new Error(data?.error?.description || 'Razorpay error');
       rzpId = data.id;
-      db.prepare('UPDATE orders SET rzp_order_id = ? WHERE id = ?').run(rzpId, o.id);
+      await db.run('UPDATE orders SET rzp_order_id = ? WHERE id = ?', rzpId, o.id);
     }
     res.json({ mode: 'razorpay', key: RZP_KEY, order_id: rzpId, amount: o.total, code: o.code, name: o.name, phone: o.phone });
   } catch (e) {
@@ -222,17 +228,17 @@ app.post('/api/orders/:token/pay', async (req, res) => {
   }
 });
 
-function markPaid(o, paymentId) {
+async function markPaid(o, paymentId) {
   const now = Date.now();
-  db.prepare(`UPDATE orders SET payment_status = 'paid', status = 'new', rzp_payment_id = ?, created_at = ?, updated_at = ? WHERE id = ?`)
-    .run(paymentId, now, now, o.id);
-  const updated = getOrderById(o.id);
+  await db.run(`UPDATE orders SET payment_status = 'paid', status = 'new', rzp_payment_id = ?, created_at = ?, updated_at = ? WHERE id = ?`,
+    paymentId, now, now, o.id);
+  const updated = await getOrderById(o.id);
   broadcast('order', updated);
   return updated;
 }
 
-app.post('/api/orders/:token/verify', (req, res) => {
-  const o = getOrderByToken(req.params.token);
+app.post('/api/orders/:token/verify', async (req, res) => {
+  const o = await getOrderByToken(req.params.token);
   if (!o) return fail(res, 404, 'Order not found');
   if (o.payment_status === 'paid') return res.json({ ok: true });
   if (!RAZORPAY) return fail(res, 400, 'Online payments not configured.');
@@ -241,27 +247,27 @@ app.post('/api/orders/:token/verify', (req, res) => {
   const expected = crypto.createHmac('sha256', RZP_SECRET).update(`${oid}|${pid}`).digest('hex');
   if (expected.length !== String(sig).length || !crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(String(sig))))
     return fail(res, 400, 'Payment verification failed.');
-  markPaid(o, pid);
+  await markPaid(o, pid);
   res.json({ ok: true });
 });
 
 // Demo payment (only when Razorpay keys are not configured)
-app.post('/api/orders/:token/demo-pay', (req, res) => {
+app.post('/api/orders/:token/demo-pay', async (req, res) => {
   if (RAZORPAY) return fail(res, 404, 'Not available');
-  const o = getOrderByToken(req.params.token);
+  const o = await getOrderByToken(req.params.token);
   if (!o || o.status !== 'pending_payment') return fail(res, 400, 'Nothing to pay');
-  markPaid(o, 'demo_' + crypto.randomBytes(6).toString('hex'));
+  await markPaid(o, 'demo_' + crypto.randomBytes(6).toString('hex'));
   res.json({ ok: true });
 });
 
 // Customer gave up on online payment → switch to cash / pay at counter
-app.post('/api/orders/:token/pay-cash', (req, res) => {
-  const o = getOrderByToken(req.params.token);
+app.post('/api/orders/:token/pay-cash', async (req, res) => {
+  const o = await getOrderByToken(req.params.token);
   if (!o || o.status !== 'pending_payment') return fail(res, 400, 'Not possible for this order');
-  if (!payMethods(getSettings(), o.type).includes('cash')) return fail(res, 400, 'Cash is only accepted on delivery orders. Please pay by UPI.');
+  if (!payMethods(await getSettings(), o.type).includes('cash')) return fail(res, 400, 'Cash is only accepted on delivery orders. Please pay by UPI.');
   const now = Date.now();
-  db.prepare(`UPDATE orders SET payment_method = 'cash', status = 'new', created_at = ?, updated_at = ? WHERE id = ?`).run(now, now, o.id);
-  broadcast('order', getOrderById(o.id));
+  await db.run(`UPDATE orders SET payment_method = 'cash', status = 'new', created_at = ?, updated_at = ? WHERE id = ?`, now, now, o.id);
+  broadcast('order', await getOrderById(o.id));
   res.json({ ok: true });
 });
 
@@ -311,8 +317,8 @@ app.post('/api/admin/push/test', async (_req, res) => {
   const n = await sendTest();
   n ? res.json({ ok: true }) : fail(res, 400, 'No device has alerts turned on yet.');
 });
-app.post('/api/admin/push', (req, res) => {
-  const err = saveSubscription(req.body?.subscription, 'admin');
+app.post('/api/admin/push', async (req, res) => {
+  const err = await saveSubscription(req.body?.subscription, 'admin');
   err ? fail(res, 400, err) : res.json({ ok: true });
 });
 
@@ -332,56 +338,61 @@ function istDayStart(offsetDays = 0) {
   return d.getTime() - IST - offsetDays * 24 * 3600_000;
 }
 
-app.get('/api/admin/orders', (req, res) => {
+app.get('/api/admin/orders', async (req, res) => {
   const scope = req.query.scope;
   let rows;
   if (scope === 'active') {
-    rows = db.prepare(`SELECT * FROM orders WHERE status IN (${ACTIVE.map(() => '?').join(',')}) ORDER BY created_at`).all(...ACTIVE);
+    rows = await db.all(`SELECT * FROM orders WHERE status IN (${ACTIVE.map(() => '?').join(',')}) ORDER BY created_at`, ...ACTIVE);
   } else {
     const days = Math.min(Math.max(Number(req.query.days) || 0, 0), 90);
-    rows = db.prepare(`SELECT * FROM orders WHERE created_at >= ? AND status != 'pending_payment' ORDER BY created_at DESC LIMIT 500`)
-      .all(istDayStart(days));
+    rows = await db.all(`SELECT * FROM orders WHERE created_at >= ? AND status != 'pending_payment' ORDER BY created_at DESC LIMIT 500`,
+      istDayStart(days));
   }
   res.json({ orders: rows.map(rowToOrder) });
 });
 
-app.get('/api/admin/stats', (_req, res) => {
-  const q = db.prepare(`SELECT COUNT(*) AS orders, COALESCE(SUM(total),0) AS revenue,
-      COALESCE(SUM(CASE WHEN payment_method IN ('online','upi') AND payment_status='paid' THEN total ELSE 0 END),0) AS online,
-      COALESCE(SUM(CASE WHEN type='delivery' THEN 1 ELSE 0 END),0) AS delivery,
-      COALESCE(SUM(CASE WHEN type='takeaway' THEN 1 ELSE 0 END),0) AS takeaway,
-      COALESCE(SUM(CASE WHEN type='dinein' THEN 1 ELSE 0 END),0) AS dinein
-    FROM orders WHERE created_at >= ? AND status NOT IN ('pending_payment','cancelled')`).get(istDayStart());
-  const top = db.prepare(`SELECT json_extract(j.value,'$.name') AS item, SUM(json_extract(j.value,'$.qty')) AS qty
-    FROM orders, json_each(orders.items) j WHERE created_at >= ? AND status NOT IN ('pending_payment','cancelled')
-    GROUP BY item ORDER BY qty DESC LIMIT 5`).all(istDayStart());
-  const cash = db.prepare(`SELECT COALESCE(SUM(total),0) AS v FROM orders WHERE created_at >= ? AND status NOT IN ('pending_payment','cancelled') AND payment_method = 'cash'`).get(istDayStart()).v;
-  // last 7 days, oldest first, for the sales chart
-  const dayQ = db.prepare(`SELECT COUNT(*) AS orders, COALESCE(SUM(total),0) AS revenue FROM orders
-    WHERE created_at >= ? AND created_at < ? AND status NOT IN ('pending_payment','cancelled')`);
-  const week = [6, 5, 4, 3, 2, 1, 0].map((d) => ({ start: istDayStart(d), ...dayQ.get(istDayStart(d), istDayStart(d - 1)) }));
-  res.json({ ...q, cash, top, week });
+app.get('/api/admin/stats', async (_req, res) => {
+  // Sales of the last 7 days (India time), worked out here so it runs the same on SQLite and Postgres
+  const days = [6, 5, 4, 3, 2, 1, 0].map((d) => ({ start: istDayStart(d), end: istDayStart(d - 1), orders: 0, revenue: 0 }));
+  const rows = await db.all(`SELECT type, total, payment_method, payment_status, items, created_at FROM orders
+    WHERE created_at >= ? AND status NOT IN ('pending_payment','cancelled')`, days[0].start);
+  const today = days[6];
+  const q = { orders: 0, revenue: 0, online: 0, cash: 0, delivery: 0, takeaway: 0, dinein: 0 };
+  const qty = new Map();
+  for (const o of rows) {
+    const t = Number(o.created_at);
+    const day = days.find((d) => t >= d.start && t < d.end);
+    if (day) { day.orders += 1; day.revenue += o.total; }
+    if (day !== today) continue;
+    q.orders += 1; q.revenue += o.total;
+    if (['online', 'upi'].includes(o.payment_method) && o.payment_status === 'paid') q.online += o.total;
+    if (o.payment_method === 'cash') q.cash += o.total;
+    if (o.type in q) q[o.type] += 1;
+    for (const l of JSON.parse(o.items)) qty.set(l.name, (qty.get(l.name) || 0) + l.qty);
+  }
+  const top = [...qty].map(([item, n]) => ({ item, qty: n })).sort((a, b) => b.qty - a.qty).slice(0, 5);
+  res.json({ ...q, top, week: days.map(({ start, orders, revenue }) => ({ start, orders, revenue })) });
 });
 
-app.patch('/api/admin/orders/:id', (req, res) => {
-  const o = getOrderById(req.params.id);
+app.patch('/api/admin/orders/:id', async (req, res) => {
+  const o = await getOrderById(req.params.id);
   if (!o) return fail(res, 404, 'Order not found');
   const { status, paid } = req.body || {};
   const now = Date.now();
   if (status) {
     if (!(FLOW[o.status] || []).includes(status)) return fail(res, 400, `Cannot move order from ${o.status} to ${status}`);
     if (status === 'out_for_delivery' && o.type !== 'delivery') return fail(res, 400, 'Not a delivery order');
-    db.prepare('UPDATE orders SET status = ?, updated_at = ? WHERE id = ?').run(status, now, o.id);
+    await db.run('UPDATE orders SET status = ?, updated_at = ? WHERE id = ?', status, now, o.id);
     if (status === 'completed' && o.payment_method === 'cash')
-      db.prepare(`UPDATE orders SET payment_status = 'paid' WHERE id = ?`).run(o.id);
+      await db.run(`UPDATE orders SET payment_status = 'paid' WHERE id = ?`, o.id);
   }
-  if (paid === true) db.prepare(`UPDATE orders SET payment_status = 'paid', updated_at = ? WHERE id = ?`).run(now, o.id);
-  const updated = getOrderById(o.id);
+  if (paid === true) await db.run(`UPDATE orders SET payment_status = 'paid', updated_at = ? WHERE id = ?`, now, o.id);
+  const updated = await getOrderById(o.id);
   broadcast('order', updated);
   res.json({ order: updated });
 });
 
-app.get('/api/admin/menu', (_req, res) => res.json({ menu: getMenu() }));
+app.get('/api/admin/menu', async (_req, res) => res.json({ menu: await getMenu() }));
 
 function parseVariants(v) {
   if (!Array.isArray(v) || v.length < 1 || v.length > 6) return null;
@@ -389,8 +400,8 @@ function parseVariants(v) {
   return out.every((x) => x.price > 0 && x.price < 100000) ? out : null;
 }
 
-app.patch('/api/admin/items/:id', (req, res) => {
-  const item = getItem(Number(req.params.id));
+app.patch('/api/admin/items/:id', async (req, res) => {
+  const item = await getItem(Number(req.params.id));
   if (!item) return fail(res, 404, 'Item not found');
   const b = req.body || {};
   const name = b.name !== undefined ? clean(b.name, 60) : item.name;
@@ -401,63 +412,64 @@ app.patch('/api/admin/items/:id', (req, res) => {
   const image = b.image !== undefined ? (clean(b.image, 500) || null) : item.image;
   const tag = b.tag !== undefined ? (clean(b.tag, 20) || null) : item.tag;
   const description = b.description !== undefined ? (clean(b.description, 240) || null) : item.description;
-  const cat = b.category_id !== undefined ? db.prepare('SELECT id FROM categories WHERE id = ?').get(String(b.category_id))?.id : item.category_id;
+  const cat = b.category_id !== undefined ? (await db.get('SELECT id FROM categories WHERE id = ?', String(b.category_id)))?.id : item.category_id;
   if (!cat) return fail(res, 400, 'Unknown category');
-  db.prepare('UPDATE items SET name=?, variants=?, available=?, veg=?, image=?, tag=?, description=?, category_id=? WHERE id=?')
-    .run(name, JSON.stringify(variants), available ? 1 : 0, veg ? 1 : 0, image, tag, description, cat, item.id);
-  if (image !== item.image) prunePhotos();
+  await db.run('UPDATE items SET name=?, variants=?, available=?, veg=?, image=?, tag=?, description=?, category_id=? WHERE id=?',
+    name, JSON.stringify(variants), available ? 1 : 0, veg ? 1 : 0, image, tag, description, cat, item.id);
+  if (image !== item.image) await prunePhotos();
   broadcast('menu', {});
-  res.json({ item: getItem(item.id) });
+  res.json({ item: await getItem(item.id) });
 });
 
 // New display order after drag and drop: ids in the order they should appear
-app.put('/api/admin/items/order', (req, res) => {
+app.put('/api/admin/items/order', async (req, res) => {
   const ids = req.body?.ids;
   if (!Array.isArray(ids) || ids.length > 500 || !ids.every(Number.isInteger)) return fail(res, 400, 'Invalid order');
-  const base = db.prepare('SELECT COALESCE(MIN(sort),0) AS m FROM items WHERE id IN (' + ids.map(() => '?').join(',') + ')').get(...ids).m;
-  const up = db.prepare('UPDATE items SET sort = ? WHERE id = ?');
-  ids.forEach((id, i) => up.run(base + i, id));
+  if (!ids.length) return res.json({ ok: true });
+  const base = (await db.get('SELECT COALESCE(MIN(sort),0) AS m FROM items WHERE id IN (' + ids.map(() => '?').join(',') + ')', ...ids)).m;
+  for (const [i, id] of ids.entries()) await db.run('UPDATE items SET sort = ? WHERE id = ?', base + i, id);
   broadcast('menu', {});
   res.json({ ok: true });
 });
 
-app.post('/api/admin/items', (req, res) => {
+app.post('/api/admin/items', async (req, res) => {
   const b = req.body || {};
   const name = clean(b.name, 60);
   const variants = parseVariants(b.variants);
-  const cat = db.prepare('SELECT id FROM categories WHERE id = ?').get(String(b.category_id));
+  const cat = await db.get('SELECT id FROM categories WHERE id = ?', String(b.category_id));
   if (!name || !variants || !cat) return fail(res, 400, 'Name, category and price are required');
-  const r = db.prepare('INSERT INTO items (category_id, name, veg, variants, tag, description, image, sort) VALUES (?,?,?,?,?,?,?, (SELECT COALESCE(MAX(sort),0)+1 FROM items))')
-    .run(cat.id, name, b.veg ? 1 : 0, JSON.stringify(variants), clean(b.tag, 20) || null, clean(b.description, 240) || null, clean(b.image, 500) || null);
+  const id = await db.insert('INSERT INTO items (category_id, name, veg, variants, tag, description, image, sort) VALUES (?,?,?,?,?,?,?, (SELECT COALESCE(MAX(sort),0)+1 FROM items))',
+    cat.id, name, b.veg ? 1 : 0, JSON.stringify(variants), clean(b.tag, 20) || null, clean(b.description, 240) || null, clean(b.image, 500) || null);
   broadcast('menu', {});
-  res.json({ item: getItem(Number(r.lastInsertRowid)) });
+  res.json({ item: await getItem(id) });
 });
 
-app.delete('/api/admin/items/:id', (req, res) => {
-  db.prepare('DELETE FROM items WHERE id = ?').run(Number(req.params.id));
-  prunePhotos();
+app.delete('/api/admin/items/:id', async (req, res) => {
+  const id = Number(req.params.id);
+  if (Number.isInteger(id)) await db.run('DELETE FROM items WHERE id = ?', id);
+  await prunePhotos();
   broadcast('menu', {});
   res.json({ ok: true });
 });
 
 // ---- Menu photos uploaded from the admin page (stored in the database, already resized by the browser) ----
 const PHOTO_TYPES = { 'image/jpeg': [0xff, 0xd8, 0xff], 'image/png': [0x89, 0x50, 0x4e, 0x47], 'image/webp': [0x52, 0x49, 0x46, 0x46] };
-app.post('/api/admin/photos', express.raw({ type: 'image/*', limit: '3mb' }), (req, res) => {
+app.post('/api/admin/photos', express.raw({ type: 'image/*', limit: '3mb' }), async (req, res) => {
   const mime = String(req.headers['content-type'] || '').split(';')[0];
   const sig = PHOTO_TYPES[mime];
   const buf = req.body;
   if (!sig || !Buffer.isBuffer(buf) || buf.length < 100 || !sig.every((b, i) => buf[i] === b))
     return fail(res, 400, 'Please choose a JPG, PNG or WebP photo.');
-  const r = db.prepare('INSERT INTO photos (mime, data, created_at) VALUES (?,?,?)').run(mime, buf, Date.now());
-  res.json({ url: `/img/u/${r.lastInsertRowid}` });
+  const id = await db.insert('INSERT INTO photos (mime, data, created_at) VALUES (?,?,?)', mime, buf, Date.now());
+  res.json({ url: `/img/u/${id}` });
 });
 
 // Remove uploaded photos no menu item uses any more (keeps the newest few in case an upload is about to be saved)
-function prunePhotos() {
-  const used = new Set(db.prepare("SELECT image FROM items WHERE image LIKE '/img/u/%'").all().map((r) => Number(r.image.split('/').pop())));
+async function prunePhotos() {
+  const used = new Set((await db.all("SELECT image FROM items WHERE image LIKE '/img/u/%'")).map((r) => Number(r.image.split('/').pop())));
   const recent = Date.now() - 60 * 60 * 1000;
-  for (const { id } of db.prepare('SELECT id FROM photos WHERE created_at < ?').all(recent))
-    if (!used.has(id)) db.prepare('DELETE FROM photos WHERE id = ?').run(id);
+  for (const { id } of await db.all('SELECT id FROM photos WHERE created_at < ?', recent))
+    if (!used.has(Number(id))) await db.run('DELETE FROM photos WHERE id = ?', id);
 }
 
 // QR code that opens this website (or a table's ordering link). Uses the address the admin is browsing on,
@@ -474,21 +486,29 @@ app.get('/api/admin/qr', async (req, res) => {
   res.type('image/svg+xml').send(await QRCode.toString(url, { ...opts, type: 'svg' }));
 });
 
-app.get('/api/admin/settings', (_req, res) => res.json({ settings: getSettings(), razorpay: RAZORPAY }));
-app.put('/api/admin/settings', (req, res) => {
+app.get('/api/admin/settings', async (_req, res) => res.json({ settings: await getSettings(), razorpay: RAZORPAY }));
+app.put('/api/admin/settings', async (req, res) => {
   const b = { ...(req.body || {}) };
   if ('upi_id' in b) {
     b.upi_id = String(b.upi_id || '').trim().toLowerCase();
     if (b.upi_id && !/^[a-z0-9._-]{2,256}@[a-z]{2,64}$/.test(b.upi_id)) return fail(res, 400, 'That does not look like a UPI ID (example: downtown@okaxis).');
   }
   if ('upi_name' in b) b.upi_name = String(b.upi_name || '').trim().slice(0, 50);
-  setSettings(b);
-  const s = getSettings();
+  await setSettings(b);
+  const s = await getSettings();
   broadcast('settings', s);
   res.json({ settings: s });
 });
 
+// Anything that went wrong inside a route (for example the database being briefly unreachable)
+app.use((err, req, res, _next) => {
+  if (err.type === 'entity.too.large') return fail(res, 413, 'That file is too big.');
+  if (err.type === 'entity.parse.failed') return fail(res, 400, 'Invalid request');
+  console.error(req.method, req.path, err);
+  if (!res.headersSent) fail(res, 500, 'Something went wrong. Please try again.');
+});
+
 app.listen(PORT, () => {
-  console.log(`\n  Down Town ordering  →  http://localhost:${PORT}`);
+  console.log(`\n  Down Town ordering  →  http://localhost:${PORT}   (data: ${usingPostgres ? 'Postgres' : 'local file'})`);
   console.log(`  Admin panel         →  http://localhost:${PORT}/admin\n`);
 });
