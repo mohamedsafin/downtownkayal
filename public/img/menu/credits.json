@@ -63,13 +63,6 @@
   "source": "https://commons.wikimedia.org/wiki/File:Chicken_Pizza_made_in_Uganda.jpg"
  },
  {
-  "item": "Veg Pizza",
-  "title": "Eq it-na pizza-margherita sep2005 sml.jpg",
-  "artist": "Valerio Capello at English Wikipedia",
-  "license": "CC BY-SA 3.0",
-  "source": "https://commons.wikimedia.org/wiki/File:Eq_it-na_pizza-margherita_sep2005_sml.jpg"
- },
- {
   "item": "Tandoori Paneer Pizza",
   "title": "Malai Paneer Pizza from India.jpg",
   "artist": "Barthateslisa",
@@ -103,13 +96,6 @@
   "artist": "Kanikatwl",
   "license": "CC BY-SA 4.0",
   "source": "https://commons.wikimedia.org/wiki/File:Vegetable_sandwiches.jpg"
- },
- {
-  "item": "Spinach Corn Sandwich",
-  "title": "Grilled Cheese Sandwich (16938984390).jpg",
-  "artist": "Willis Lam",
-  "license": "CC BY-SA 2.0",
-  "source": "https://commons.wikimedia.org/wiki/File:Grilled_Cheese_Sandwich_(16938984390).jpg"
  },
  {
   "item": "Paneer Sandwich",
@@ -357,7 +343,7 @@
   "source": "https://commons.wikimedia.org/wiki/File:Vinoteca,_Smithfield,_London_(4485849609).jpg"
  },
  {
-  "item": "Butter Scotch Fudge",
+  "item": "Butterscotch Fudge",
   "title": "Sticky toffee pudding, rum butterscotch sauce and vanilla ice cream (v) - Post House Cafe, Brighton 2024-01-28.jpg",
   "artist": "Andy Li",
   "license": "CC0",
@@ -399,10 +385,129 @@
   "source": "https://commons.wikimedia.org/wiki/File:Red_Velvet_Sundae_and_American_Nuts_Sundae_ice_creams.jpg"
  },
  {
-  "item": "Shake Shake Caramel",
-  "title": "Salted caramel ice cream (26314112816).jpg",
-  "artist": "T.Tseng",
+  "item": "Nashville Burger",
+  "title": "Nashville starbird hot.jpg",
+  "artist": "ProtoWiki10013",
+  "license": "CC BY-SA 4.0",
+  "source": "https://commons.wikimedia.org/wiki/File:Nashville_starbird_hot.jpg"
+ },
+ {
+  "item": "Nashville Fried Chicken",
+  "title": "Nashville Hot Chicken Drumsticks.jpg",
+  "artist": "Myspiritanimalisamanatee",
+  "license": "CC BY-SA 4.0",
+  "source": "https://commons.wikimedia.org/wiki/File:Nashville_Hot_Chicken_Drumsticks.jpg"
+ },
+ {
+  "item": "Nashville Chicken Wings",
+  "title": "Chicken Wings- It's been a while. Baton Rouge LA 2026.jpg",
+  "artist": "Paul Lowry",
+  "license": "CC BY 4.0",
+  "source": "https://commons.wikimedia.org/wiki/File:Chicken_Wings-_It%27s_been_a_while._Baton_Rouge_LA_2026.jpg"
+ },
+ {
+  "item": "Nutella Shake",
+  "title": "Chocolate milkshake, Good Stuff Eatery.jpg",
+  "artist": "Ser Amantio di Nicolao",
+  "license": "CC BY-SA 4.0",
+  "source": "https://commons.wikimedia.org/wiki/File:Chocolate_milkshake,_Good_Stuff_Eatery.jpg"
+ },
+ {
+  "item": "Mud Oreo",
+  "title": "Oreo milkshake - Creperie Doux Sourire 2025-05-03.jpg",
+  "artist": "Andy Li",
+  "license": "CC0",
+  "source": "https://commons.wikimedia.org/wiki/File:Oreo_milkshake_-_Creperie_Doux_Sourire_2025-05-03.jpg"
+ },
+ {
+  "item": "Iced Milo",
+  "title": "Milo Ice - Roti King 2025-09-19.jpg",
+  "artist": "Andy Li",
+  "license": "CC0",
+  "source": "https://commons.wikimedia.org/wiki/File:Milo_Ice_-_Roti_King_2025-09-19.jpg"
+ },
+ {
+  "item": "Jack Fruit Shake",
+  "title": "Jackfruit Seed Shake Kerala 20190414 220040.jpg",
+  "artist": "Dr. Chinchu. C",
+  "license": "CC BY-SA 4.0",
+  "source": "https://commons.wikimedia.org/wiki/File:Jackfruit_Seed_Shake_Kerala_20190414_220040.jpg"
+ },
+ {
+  "item": "Tender Coconut Shake",
+  "title": "COCONUT MILKSHAKE.jpg",
+  "artist": "Yuvaqueen",
+  "license": "CC BY-SA 4.0",
+  "source": "https://commons.wikimedia.org/wiki/File:COCONUT_MILKSHAKE.jpg"
+ },
+ {
+  "item": "Blue Lime Mojito",
+  "title": "Adios Motherfucker Cocktail.jpg",
+  "artist": "Will Shenton",
+  "license": "CC BY-SA 3.0",
+  "source": "https://commons.wikimedia.org/wiki/File:Adios_Motherfucker_Cocktail.jpg"
+ },
+ {
+  "item": "Mint Mojito",
+  "title": "MojitoReydelmojito.jpg",
+  "artist": "Raimonsocial",
+  "license": "CC BY-SA 4.0",
+  "source": "https://commons.wikimedia.org/wiki/File:MojitoReydelmojito.jpg"
+ },
+ {
+  "item": "Virgin Mojito",
+  "title": "Mojito, Mazatlán, 30 de noviembre de 2022.jpg",
+  "artist": "El Nuevo Doge",
+  "license": "CC0",
+  "source": "https://commons.wikimedia.org/wiki/File:Mojito,_Mazatl%C3%A1n,_30_de_noviembre_de_2022.jpg"
+ },
+ {
+  "item": "Passion Fruit Mojito",
+  "title": "Mohito passion.jpg",
+  "artist": "Ourytima",
+  "license": "CC BY-SA 4.0",
+  "source": "https://commons.wikimedia.org/wiki/File:Mohito_passion.jpg"
+ },
+ {
+  "item": "Strawberry Mojito",
+  "title": "Strawberry Mojito (Unsplash).jpg",
+  "artist": "Neha Deshmukh nehadeshmukh",
+  "license": "CC0",
+  "source": "https://commons.wikimedia.org/wiki/File:Strawberry_Mojito_(Unsplash).jpg"
+ },
+ {
+  "item": "Fruit Falooda",
+  "title": "ঘরে তৈরি ফালুদা.JPG",
+  "artist": "Kanchana Bose",
+  "license": "CC BY-SA 4.0",
+  "source": "https://commons.wikimedia.org/wiki/File:%E0%A6%98%E0%A6%B0%E0%A7%87_%E0%A6%A4%E0%A7%88%E0%A6%B0%E0%A6%BF_%E0%A6%AB%E0%A6%BE%E0%A6%B2%E0%A7%81%E0%A6%A6%E0%A6%BE.JPG"
+ },
+ {
+  "item": "Jack Fruit Ice Cream",
+  "title": "Jackfruit Muramba Waffle ice-cream.jpg",
+  "artist": "Reema Jalihal",
+  "license": "CC BY-SA 4.0",
+  "source": "https://commons.wikimedia.org/wiki/File:Jackfruit_Muramba_Waffle_ice-cream.jpg"
+ },
+ {
+  "item": "Tender Coconut Ice Cream",
+  "title": "Coconut ice cream - Bangkok - 2017-05-23 (002).jpg",
+  "artist": "Iudexvivorum",
+  "license": "CC0",
+  "source": "https://commons.wikimedia.org/wiki/File:Coconut_ice_cream_-_Bangkok_-_2017-05-23_(002).jpg"
+ },
+ {
+  "item": "Fig & Honey Ice Cream",
+  "title": "Dried fig ice cream with fresh figs and pistachios.jpg",
+  "artist": "jules",
   "license": "CC BY 2.0",
-  "source": "https://commons.wikimedia.org/wiki/File:Salted_caramel_ice_cream_(26314112816).jpg"
+  "source": "https://commons.wikimedia.org/wiki/File:Dried_fig_ice_cream_with_fresh_figs_and_pistachios.jpg"
+ },
+ {
+  "item": "Avocado Ice Cream",
+  "title": "Dirty ice cream avocado flavor.jpg",
+  "artist": "Aerous",
+  "license": "CC BY-SA 4.0",
+  "source": "https://commons.wikimedia.org/wiki/File:Dirty_ice_cream_avocado_flavor.jpg"
  }
 ]

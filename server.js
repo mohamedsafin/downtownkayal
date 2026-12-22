@@ -61,7 +61,7 @@ app.get('/img/u/:id', (req, res) => {
 // ---------- public API ----------
 app.get('/api/menu', (_req, res) => {
   const s = getSettings();
-  res.json({ store: STORE, settings: s, payments: { methods: payMethods(s), demo: !RAZORPAY }, menu: getMenu() });
+  res.json({ store: STORE, settings: s, payments: { byType: Object.fromEntries(['delivery', 'takeaway', 'dinein'].map((t) => [t, payMethods(s, t)])), demo: !RAZORPAY }, menu: getMenu() });
 });
 
 const hits = new Map();
@@ -111,7 +111,7 @@ app.post('/api/orders', rateLimit, (req, res) => {
   const total = subtotal + gst + delivery_fee;
 
   const payment_method = ['online', 'upi', 'cash'].includes(b.payment) ? b.payment : '';
-  if (!payMethods(s).includes(payment_method)) return fail(res, 400, 'Please choose an available payment option.');
+  if (!payMethods(s, type).includes(payment_method)) return fail(res, 400, 'Please choose an available payment option.');
   const now = Date.now();
   const token = crypto.randomBytes(12).toString('base64url');
   const r = db.prepare(`INSERT INTO orders (token, type, table_no, name, phone, address, notes, items, subtotal, gst, delivery_fee, total,
@@ -124,12 +124,13 @@ app.post('/api/orders', rateLimit, (req, res) => {
   res.json({ token, code: order.code, status: order.status });
 });
 
-// Payment options customers may use. With a UPI ID set: UPI (+ Razorpay only if real keys exist, + cash only if the shop allows it).
-function payMethods(s) {
+// Payment options for an order type. With a UPI ID set: UPI for everyone (+ Razorpay only if real keys exist);
+// cash only for delivery (cash on delivery), and only while the shop allows it. Takeaway and dine-in pay first.
+function payMethods(s, type) {
   const m = [];
   if (s.upi_id) m.push('upi');
   if (RAZORPAY || !s.upi_id) m.push('online');
-  if (s.cash_enabled || !s.upi_id) m.push('cash');
+  if (!s.upi_id || (type === 'delivery' && s.cod_enabled)) m.push('cash');
   return m;
 }
 
@@ -145,7 +146,7 @@ app.get('/api/orders/:token', (req, res) => {
   const s = getSettings();
   const upi = o.payment_method === 'upi' && o.status === 'pending_payment' && s.upi_id
     ? { id: s.upi_id, name: s.upi_name, link: upiLink(o, s) } : null;
-  res.json({ order: publicOrder(o), store: STORE, upi, cash: payMethods(s).includes('cash') });
+  res.json({ order: publicOrder(o), store: STORE, upi, cash: payMethods(s, o.type).includes('cash') });
 });
 
 // ---- Direct UPI (GPay / PhonePe / Paytm to the shop's own UPI ID) ----
@@ -240,7 +241,7 @@ app.post('/api/orders/:token/demo-pay', (req, res) => {
 app.post('/api/orders/:token/pay-cash', (req, res) => {
   const o = getOrderByToken(req.params.token);
   if (!o || o.status !== 'pending_payment') return fail(res, 400, 'Not possible for this order');
-  if (!payMethods(getSettings()).includes('cash')) return fail(res, 400, 'Cash payment is not available. Please pay by UPI.');
+  if (!payMethods(getSettings(), o.type).includes('cash')) return fail(res, 400, 'Cash is only accepted on delivery orders. Please pay by UPI.');
   const now = Date.now();
   db.prepare(`UPDATE orders SET payment_method = 'cash', status = 'new', created_at = ?, updated_at = ? WHERE id = ?`).run(now, now, o.id);
   broadcast('order', getOrderById(o.id));

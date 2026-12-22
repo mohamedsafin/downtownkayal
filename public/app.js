@@ -76,7 +76,7 @@ function renderStatus() {
 function setType(t) {
   if (TABLE || (t === 'delivery' && !state.settings.delivery_enabled)) return;
   state.type = t; save('dt_type', t);
-  renderStatus(); renderCart(); syncCheckoutFields();
+  renderStatus(); syncCheckoutFields(); renderCart();
 }
 
 // ---------------- render: menu ----------------
@@ -139,7 +139,7 @@ function renderMenu() {
     if (cat.theme === 'dessert' && !dessertShown && !q) {
       dessertShown = true;
       const img = state.menu.find((c) => c.id === 'sundae')?.items.find((x) => x.image)?.image;
-      html += `<div class="dessert-divider"><div><h2>Save room for dessert</h2><p>Sundaes, falooda and thick shakes</p></div>${img ? `<img src="${esc(img)}" alt="" loading="lazy">` : ''}</div>`;
+      html += `<div class="dessert-divider"><div><h2>Save room for dessert</h2><p>Sundaes, ice creams, thick shakes and mojitos</p></div>${img ? `<img src="${esc(img)}" alt="" loading="lazy">` : ''}</div>`;
     }
     const chipImg = its.find((x) => x.image)?.image;
     chips += `<button class="chip" data-cat="${cat.id}">${chipImg ? `<img src="${esc(chipImg)}" alt="" loading="lazy">` : cat.icon} ${esc(cat.name)}</button>`;
@@ -238,6 +238,7 @@ function renderCart() {
     return;
   }
   if (!checkoutBuilt) buildCheckout();
+  payMethods();
   $('#lines').innerHTML = ls.map((l) => `
     <div class="line">${l.item.image ? `<img class="line-thumb" src="${esc(l.item.image)}" alt="">` : `<span class="vmark ${l.item.veg ? '' : 'nv'}"></span>`}
       <div class="line-name">${esc(l.item.name)}${l.variant.label ? `<small>${esc(l.variant.label)}</small>` : ''}</div>
@@ -257,10 +258,10 @@ function renderCart() {
     <div class="bill">
       <div><span>Item total</span><span>${money(b.subtotal)}</span></div>
       ${state.type === 'delivery' ? `<div><span>Delivery fee</span><span class="${b.delivery ? '' : 'free'}">${b.delivery ? money(b.delivery) : 'Free'}</span></div>` : ''}
-      <div><span>GST (${s.gst_percent}%)</span><span>${money(b.gst)}</span></div>
+      ${s.gst_percent ? `<div><span>GST (${s.gst_percent}%)</span><span>${money(b.gst)}</span></div>` : ''}
       <div class="total"><span>To pay</span><span>${money(b.total)}</span></div>
     </div>
-    <p class="bill-note">Items ${money(b.subtotal)}${state.type === 'delivery' ? ` + delivery ${b.delivery ? money(b.delivery) : 'FREE'}` : ''} + GST ${money(b.gst)}</p>
+    <p class="bill-note">Items ${money(b.subtotal)}${state.type === 'delivery' ? ` + delivery ${b.delivery ? money(b.delivery) : 'free'}` : ''}${s.gst_percent ? ` + GST ${money(b.gst)}` : ', GST included'}</p>
     ${hint ? `<p class="hint">${hint}</p>` : ''}
     ${!s.is_open ? `<p class="hint">We're closed right now. Ordering opens at 5:30 PM.</p>` : ''}
     <button class="btn btn-primary btn-block place-btn" id="placeBtn" ${blocked ? 'disabled' : ''}>
@@ -269,13 +270,13 @@ function renderCart() {
   $('#placeBtn').onclick = placeOrder;
 
   $('#barCount').textContent = `${count} item${count > 1 ? 's' : ''} · ${money(b.subtotal)}`;
+  $('#cartBar small').textContent = s.gst_percent ? 'Taxes calculated at checkout' : 'Prices include GST';
   $('#cartBar').classList.add('show');
 }
 
-// Which payment options to offer. Once the shop's UPI ID is set, the demo "Pay online" is hidden.
-// Payment options the shop allows (decided by the server)
+// Payment options for the chosen order type (decided by the server): cash only on delivery.
 function payMethods() {
-  const m = state.payments.methods || ['cash'];
+  const m = state.payments.byType?.[state.type] || ['upi'];
   if (!m.includes(state.payment)) state.payment = m[0];
   return m;
 }
@@ -299,20 +300,25 @@ function buildCheckout() {
     <label class="field" data-for="dinein"><span>Table number</span><input id="fTable" inputmode="numeric" maxlength="10" value="${esc(TABLE)}" ${TABLE ? 'readonly' : ''} placeholder="Number on your table"></label>
     <label class="field"><span>Cooking notes (optional)</span><input id="fNotes" maxlength="300" placeholder="Less spicy, extra sauce…"></label>
     <div class="block-title">Payment</div>
-    <div class="pay-opts">
-      ${payMethods().includes('upi') ? `<label class="pay-opt"><input type="radio" name="pay" value="upi" ${state.payment === 'upi' ? 'checked' : ''}><div><b>GPay / UPI</b><small>Pay, then enter the transaction ID to confirm your order</small></div><span class="pay-ico gpay">UPI</span></label>` : ''}
-      ${payMethods().includes('online') ? `<label class="pay-opt"><input type="radio" name="pay" value="online" ${state.payment === 'online' ? 'checked' : ''}><div><b>Pay online</b><small>UPI · GPay · PhonePe · Cards${state.payments.demo ? ' (demo)' : ''}</small></div><span class="pay-ico">⚡</span></label>` : ''}
-      ${payMethods().includes('cash') ? `<label class="pay-opt"><input type="radio" name="pay" value="cash" ${state.payment === 'cash' ? 'checked' : ''}><div><b id="cashLabel">${cashLabel[state.type]}</b><small>Pay when you get your food</small></div><span class="pay-ico">💵</span></label>` : ''}
-    </div>`;
+    <div class="pay-opts" id="payOpts"></div>`;
   syncCheckoutFields();
+}
+
+function renderPayOpts() {
+  const cashLabel = { delivery: 'Cash on delivery', takeaway: 'Pay at counter', dinein: 'Pay at counter' };
+  const m = payMethods();
+  $('#payOpts').innerHTML = `
+      ${m.includes('upi') ? `<label class="pay-opt"><input type="radio" name="pay" value="upi" ${state.payment === 'upi' ? 'checked' : ''}><div><b>GPay / UPI</b><small>Pay, then enter the transaction ID to confirm your order</small></div><span class="pay-ico gpay">UPI</span></label>` : ''}
+      ${m.includes('online') ? `<label class="pay-opt"><input type="radio" name="pay" value="online" ${state.payment === 'online' ? 'checked' : ''}><div><b>Pay online</b><small>UPI · GPay · PhonePe · Cards${state.payments.demo ? ' (demo)' : ''}</small></div><span class="pay-ico">⚡</span></label>` : ''}
+      ${m.includes('cash') ? `<label class="pay-opt"><input type="radio" name="pay" value="cash" ${state.payment === 'cash' ? 'checked' : ''}><div><b>${cashLabel[state.type]}</b><small>${state.type === 'delivery' ? 'Pay the delivery person in cash' : 'Pay when you get your food'}</small></div><span class="pay-ico">💵</span></label>` : ''}
+      ${state.type !== 'delivery' && !m.includes('cash') ? `<p class="pay-note">Takeaway and dine-in orders are paid by UPI before we start cooking.</p>` : ''}`;
 }
 
 function syncCheckoutFields() {
   if (!checkoutBuilt) return;
   $$('#seg button').forEach((b) => b.classList.toggle('active', b.dataset.type === state.type));
   $$('[data-for]').forEach((f) => (f.hidden = f.dataset.for !== state.type));
-  const cl = $('#cashLabel');
-  if (cl) cl.textContent = { delivery: 'Cash on delivery', takeaway: 'Pay at counter', dinein: 'Pay at counter' }[state.type];
+  renderPayOpts();
 }
 
 async function placeOrder() {

@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { categories, items, defaultSettings, descriptions, imageFor } from './menu-seed.js';
+import { categories, items, defaultSettings, descriptions, imageFor, MENU_VERSION } from './menu-seed.js';
 
 const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), 'data');
 fs.mkdirSync(dir, { recursive: true });
@@ -45,6 +45,17 @@ if (!db.prepare('PRAGMA table_info(items)').all().some((c) => c.name === 'descri
   db.exec('ALTER TABLE items ADD COLUMN description TEXT');
 }
 
+// A new printed menu replaces the old one once (orders keep their own copy of item names and prices).
+{
+  const v = db.prepare("SELECT value FROM settings WHERE key = 'menu_version'").get()?.value;
+  if (v !== MENU_VERSION && db.prepare('SELECT COUNT(*) AS n FROM categories').get().n > 0) {
+    db.exec('DELETE FROM items; DELETE FROM categories;');
+    // the new menu's prices already include GST
+    db.prepare("UPDATE settings SET value = ? WHERE key = 'gst_percent'").run(defaultSettings.gst_percent);
+    db.prepare("UPDATE settings SET value = ? WHERE key = 'free_delivery_above'").run(defaultSettings.free_delivery_above);
+  }
+}
+
 // Seed menu on first run
 if (db.prepare('SELECT COUNT(*) AS n FROM categories').get().n === 0) {
   const ic = db.prepare('INSERT INTO categories (id, name, icon, theme, sort) VALUES (?, ?, ?, ?, ?)');
@@ -61,6 +72,7 @@ if (db.prepare('SELECT COUNT(*) AS n FROM categories').get().n === 0) {
 
 const is = db.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)');
 for (const [k, v] of Object.entries(defaultSettings)) is.run(k, v);
+db.prepare("INSERT INTO settings (key, value) VALUES ('menu_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(MENU_VERSION);
 
 export function getSettings() {
   const s = Object.fromEntries(db.prepare('SELECT key, value FROM settings').all().map((r) => [r.key, r.value]));
@@ -73,7 +85,7 @@ export function getSettings() {
     gst_percent: Number(s.gst_percent) || 0,
     upi_id: (s.upi_id || '').trim(),
     upi_name: (s.upi_name || '').trim() || 'Down Town',
-    cash_enabled: s.cash_enabled === '1',
+    cod_enabled: s.cod_enabled === '1',
   };
 }
 

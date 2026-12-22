@@ -75,7 +75,7 @@ function render(o, store, upi) {
       <div class="bill" style="margin-top:10px">
         <div><span>Item total</span><span>${money(o.subtotal)}</span></div>
         ${o.type === 'delivery' ? `<div><span>Delivery fee</span><span>${o.delivery_fee ? money(o.delivery_fee) : 'FREE'}</span></div>` : ''}
-        <div><span>GST</span><span>${money(o.gst)}</span></div>
+        ${o.gst ? `<div><span>GST</span><span>${money(o.gst)}</span></div>` : ""}
         <div class="total"><span>Total</span><span>${money(o.total)}</span></div>
       </div>
       ${o.notes ? `<p class="muted" style="font-weight:600;font-size:13px">Note: ${esc(o.notes)}</p>` : ''}

@@ -19,8 +19,8 @@ Requires Node.js 22.13 or newer. The database is a single SQLite file at `data/d
 ## How an order flows
 
 1. The customer picks Delivery, Takeaway or Dine-in, adds items, and enters a name and phone number (plus an address or table number).
-2. They choose **Pay online** (Razorpay: UPI, GPay, PhonePe, cards) or **cash / pay at counter**.
-3. Online orders reach the kitchen only after payment is verified. Cash orders go through straight away.
+2. They pay by **GPay / UPI** and enter the transaction ID. Delivery orders can also choose **cash on delivery**; takeaway and dine-in are always paid by UPI first.
+3. UPI orders reach the kitchen after the customer enters the transaction ID (the kitchen checks it in GPay). Cash-on-delivery orders go through straight away.
 4. In the admin panel the order rings under **New**. Staff move it through **Accept & cook → Ready → Out for delivery / Served / Picked up**, and can print a KOT.
 5. The customer's tracking page updates live at each step.
 
