@@ -232,7 +232,8 @@ export async function verify(shotId) {
     },
     expected: { orderId: expect.code, amount: expect.amount, merchant: expect.merchant, upi: expect.upi },
   };
-  await db.run('UPDATE pay_shots SET state = ?, result = ?, ocr_text = ? WHERE id = ?',
+  // only if still current: the customer may have changed the order (and its amount) meanwhile
+  await db.run(`UPDATE pay_shots SET state = ?, result = ?, ocr_text = ? WHERE id = ? AND state = 'checking'`,
     'done', JSON.stringify(result), (r1.text + '\n----\n' + r2.text).slice(0, 8000), shotId);
   return result;
 }
@@ -247,7 +248,7 @@ export async function saveShot(order, buf, mime) {
     order.id, mime, buf, sha, dh, 'checking', Date.now());
   queue = queue.then(() => withTimeout(verify(id), 120_000)).catch(async (e) => {
     console.warn('screenshot check failed:', e.message);
-    await db.run('UPDATE pay_shots SET state = ?, result = ? WHERE id = ?', 'error',
+    await db.run(`UPDATE pay_shots SET state = ?, result = ? WHERE id = ? AND state = 'checking'`, 'error',
       JSON.stringify({ pass: false, message: 'We could not read this screenshot. Please try again, or upload a clearer screenshot.' }), id).catch(() => {});
   });
   return id;
@@ -255,12 +256,17 @@ export async function saveShot(order, buf, mime) {
 const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timed out')), ms))]);
 
 export async function latestShot(orderId) {
-  const r = await db.get('SELECT id, state, result, created_at FROM pay_shots WHERE order_id = ? ORDER BY id DESC LIMIT 1', orderId);
+  const r = await db.get(`SELECT id, state, result, created_at FROM pay_shots WHERE order_id = ? AND state != 'stale' ORDER BY id DESC LIMIT 1`, orderId);
   return r ? { id: Number(r.id), state: r.state, result: r.result ? JSON.parse(r.result) : null, created_at: Number(r.created_at) } : null;
 }
 
 export async function shotCount(orderId) {
-  return (await db.get('SELECT COUNT(*) AS n FROM pay_shots WHERE order_id = ?', orderId)).n;
+  return (await db.get(`SELECT COUNT(*) AS n FROM pay_shots WHERE order_id = ? AND state != 'stale'`, orderId)).n;
+}
+
+// After the customer changes the order, earlier screenshots no longer match it: keep them for the record only.
+export async function staleShots(orderId) {
+  await db.run(`UPDATE pay_shots SET state = 'stale' WHERE order_id = ?`, orderId);
 }
 
 export async function getShot(id) {

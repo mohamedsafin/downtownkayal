@@ -9,6 +9,8 @@
   <link rel="icon" type="image/png" href="/img/icon-192.png">
   <link rel="apple-touch-icon" href="/img/icon-192.png">
   <link rel="manifest" href="/manifest.webmanifest">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Down Town">
   <link rel="preload" as="image" href="/img/menu/fried-chicken.jpg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -53,6 +55,11 @@
       <button class="mode" data-type="delivery"><span class="ico">🛵</span><span><b>Delivery</b><small>To your doorstep</small></span></button>
       <button class="mode" data-type="takeaway"><span class="ico">🛍️</span><span><b>Takeaway</b><small>Skip the queue</small></span></button>
       <button class="mode" data-type="dinein"><span class="ico">🍽️</span><span><b>Dine-in</b><small>Order from your table</small></span></button>
+    </div>
+    <div class="edit-banner" id="editBanner" hidden>
+      <span class="ico" aria-hidden="true">✎</span>
+      <div><b>Editing order <span id="editCode"></span></b><small>Add, remove or change items, then tap <b>Save changes</b> in your cart.</small></div>
+      <a class="btn btn-outline" id="editCancel" href="/">Cancel</a>
     </div>
     <div class="table-banner" id="tableBanner" hidden>
       <span class="num" id="tableNum"></span>

@@ -1,7 +1,10 @@
-import { $, esc, money, api, toast, recentOrders, payOnline, enablePush, pushSupported, chime, localNotify, blinkTitle } from './common.js';
+import { $, esc, money, api, toast, recentOrders, payOnline, enablePush, pushSupported, chime, localNotify, blinkTitle, iosNeedsInstall, iosHelpHTML } from './common.js';
 import { billHTML, printReceipt } from './receipt.js';
 
 const token = new URLSearchParams(location.search).get('o');
+let editable = false;
+// "Add to Home Screen" on iPhone should open this order, not the menu
+if (token) document.querySelector('link[rel=manifest]')?.setAttribute('href', `/order.webmanifest?o=${encodeURIComponent(token)}`);
 let timer, last = '', lastStatus = '';
 // payment screenshot state (kept outside render so a refresh doesn't lose it)
 let shot = null, preview = null, uploading = false, shotTimer = null, upiNow = null, orderNow = null;
@@ -59,6 +62,7 @@ function render(o, store, upi) {
     <section class="track-hero ${cls}">
       <div class="code">Order ${esc(o.code)}, ${time}</div>
       <h1>${h}</h1><p>${p}</p>
+      ${editable ? `<a class="edit-order" href="/?edit=${encodeURIComponent(token)}">✎ Edit order<small>${o.status === 'pending_payment' ? 'Change items before you pay' : 'Change items until we accept it'}</small></a>` : ''}
     </section>
     ${o.status === 'pending_payment' && upi ? upiPanel(o, upi) : ''}
     ${o.status === 'pending_payment' && !upi ? `
@@ -69,7 +73,7 @@ function render(o, store, upi) {
     ${['pending_payment', 'cancelled'].includes(o.status) ? '' : steps(o)}
     ${['pending_payment', 'cancelled', 'completed'].includes(o.status) ? '' : notifyPanel()}
     <div class="panel">
-      <h3>Order details</h3>
+      <h3 class="details-head">Order details${editable ? `<a href="/?edit=${encodeURIComponent(token)}">✎ Edit</a>` : ''}</h3>
       <div class="kv"><span>Type</span><span>${typeLabel[o.type]}${o.table_no ? ` · Table ${esc(o.table_no)}` : ''}</span></div>
       <div class="kv"><span>Name</span><span>${esc(o.name)}</span></div>
       ${o.address ? `<div class="kv"><span>Address</span><span style="text-align:right">${esc(o.address)}</span></div>` : ''}
@@ -250,7 +254,9 @@ function bindShot() {
 let pushState = pushSupported() ? (Notification.permission === 'granted' ? 'renew' : Notification.permission) : 'unsupported';
 function notifyPanel() {
   if (pushState === 'on') return `<div class="panel notify on">🔔 <span>We'll send a notification when your order is accepted and when it's ready.</span></div>`;
-  if (pushState === 'unsupported' || pushState === 'denied' || pushState === 'renew') return '';
+  if (iosNeedsInstall()) return `<details class="panel notify ios"><summary><span class="bell">🔔</span><span class="txt"><b>Get notified when your food is ready</b><small>On iPhone: add this page to your Home Screen</small></span><span class="btn btn-outline">How</span></summary>${iosHelpHTML('Notify me')}</details>`;
+  if (pushState === 'denied') return `<div class="panel notify"><span class="bell">🔕</span><span class="txt"><b>Notifications are blocked</b><small>Allow notifications for this site in your browser settings to get updates.</small></span></div>`;
+  if (pushState === 'unsupported' || pushState === 'renew') return '';
   return `<div class="panel notify"><span class="bell">🔔</span><span class="txt"><b>Get notified when your food is ready</b><small>Even if you close this page.</small></span>
     <button class="btn btn-primary" id="notifyBtn">Notify me</button></div>`;
 }
@@ -281,8 +287,9 @@ function renderRecent() {
 
 async function refresh() {
   try {
-    const { order, store, upi, cash, shot: serverShot } = await api(`/api/orders/${encodeURIComponent(token)}`);
+    const { order, store, upi, cash, shot: serverShot, editable: canEdit } = await api(`/api/orders/${encodeURIComponent(token)}`);
     cashOk = !!cash;
+    if (canEdit !== editable) { editable = !!canEdit; last = ''; }
     if (!shot && !uploading && serverShot) shot = serverShot; // an earlier upload (e.g. after reopening the page)
     const sig = JSON.stringify(order);
     if (lastStatus && order.status !== lastStatus && order.status !== 'new') {

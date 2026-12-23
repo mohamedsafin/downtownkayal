@@ -5,8 +5,8 @@ import { fileURLToPath } from 'node:url';
 import QRCode from 'qrcode';
 import compression from 'compression';
 import { db, usingPostgres, getSettings, setSettings, getMenu, getItem, rowToOrder } from './db.js';
-import { vapidPublicKey, saveSubscription, orderChanged, sendTest } from './push.js';
-import { saveShot, latestShot, shotCount, getShot } from './payshot.js';
+import { vapidPublicKey, saveSubscription, orderChanged, orderEdited, sendTest } from './push.js';
+import { saveShot, latestShot, shotCount, getShot, staleShots } from './payshot.js';
 
 const PORT = Number(process.env.PORT) || 3000;
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'downtown123';
@@ -89,54 +89,107 @@ function rateLimit(req, res, next) {
 
 const clean = (v, max) => String(v ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, max);
 
-app.post('/api/orders', rateLimit, async (req, res) => {
-  const s = await getSettings();
-  if (!s.is_open) return fail(res, 400, 'Sorry, we are not taking orders right now.');
-  const b = req.body || {};
+// Checks a cart + customer details sent by the browser and prices it from the menu.
+// Returns { error } or the order fields. `keep` holds the current order when the customer edits it.
+async function buildOrder(b, s, keep = null) {
   const type = b.type;
-  if (!['delivery', 'takeaway', 'dinein'].includes(type)) return fail(res, 400, 'Choose delivery, takeaway or dine-in.');
-  if (type === 'delivery' && !s.delivery_enabled) return fail(res, 400, 'Delivery is paused right now. Try takeaway.');
+  if (!['delivery', 'takeaway', 'dinein'].includes(type)) return { error: 'Choose delivery, takeaway or dine-in.' };
+  if (type === 'delivery' && !s.delivery_enabled && keep?.type !== 'delivery') return { error: 'Delivery is paused right now. Try takeaway.' };
 
   const name = clean(b.name, 60);
-  const phone = String(b.phone ?? '').replace(/\D/g, '').replace(/^(91)(?=\d{10}$)/, '');
+  let phone = String(b.phone ?? '').replace(/\D/g, '').replace(/^(91)(?=\d{10}$)/, '');
+  if (!phone && keep) phone = keep.phone; // the order page never shows the full number, so an edit may leave it out
   const address = clean(b.address, 300);
   const table = clean(b.table, 10);
   const notes = clean(b.notes, 300);
-  if (!name) return fail(res, 400, 'Please enter your name.');
-  if (!/^[6-9]\d{9}$/.test(phone)) return fail(res, 400, 'Please enter a valid 10-digit mobile number.');
-  if (type === 'delivery' && address.length < 10) return fail(res, 400, 'Please enter your full delivery address.');
-  if (type === 'dinein' && !table) return fail(res, 400, 'Please enter your table number.');
+  if (!name) return { error: 'Please enter your name.' };
+  if (!/^[6-9]\d{9}$/.test(phone)) return { error: 'Please enter a valid 10-digit mobile number.' };
+  if (type === 'delivery' && address.length < 10) return { error: 'Please enter your full delivery address.' };
+  if (type === 'dinein' && !table) return { error: 'Please enter your table number.' };
 
-  if (!Array.isArray(b.items) || b.items.length === 0 || b.items.length > 60) return fail(res, 400, 'Your cart is empty.');
+  if (!Array.isArray(b.items) || b.items.length === 0 || b.items.length > 60) return { error: 'Your cart is empty.' };
   const lines = [];
   for (const it of b.items) {
     const item = await getItem(Number(it.id));
     const v = item?.variants[Number(it.v) || 0];
     const qty = Math.floor(Number(it.qty));
-    if (!item || !v) return fail(res, 400, 'Some items in your cart are no longer on the menu. Please refresh.');
-    if (!item.available) return fail(res, 400, `${item.name} is sold out right now.`);
-    if (!(qty >= 1 && qty <= 30)) return fail(res, 400, 'Invalid quantity.');
+    if (!item || !v) return { error: 'Some items in your cart are no longer on the menu. Please refresh.' };
+    // an item already in the order may stay even if it just sold out
+    const had = keep?.items.some((l) => l.id === item.id && (l.variant || '') === (v.label || ''));
+    if (!item.available && !had) return { error: `${item.name} is sold out right now.` };
+    if (!(qty >= 1 && qty <= 30)) return { error: 'Invalid quantity.' };
     lines.push({ id: item.id, name: item.name, variant: v.label, veg: item.veg, price: v.price * 100, qty });
   }
   const subtotal = lines.reduce((a, l) => a + l.price * l.qty, 0);
   if (type === 'delivery' && subtotal < s.min_delivery_order * 100)
-    return fail(res, 400, `Minimum order for delivery is ₹${s.min_delivery_order}.`);
+    return { error: `Minimum order for delivery is ₹${s.min_delivery_order}.` };
   const delivery_fee = type === 'delivery' && subtotal < s.free_delivery_above * 100 ? s.delivery_fee * 100 : 0;
   const gst = Math.round((subtotal * s.gst_percent) / 100);
   const total = subtotal + gst + delivery_fee;
 
   const payment_method = ['online', 'upi', 'cash'].includes(b.payment) ? b.payment : '';
-  if (!payMethods(s, type).includes(payment_method)) return fail(res, 400, 'Please choose an available payment option.');
+  if (!payMethods(s, type).includes(payment_method)) return { error: 'Please choose an available payment option.' };
+  return {
+    type, table_no: type === 'dinein' ? table : null, name, phone, address: type === 'delivery' ? address : null, notes: notes || null,
+    items: JSON.stringify(lines), subtotal, gst, delivery_fee, total, payment_method,
+    status: payment_method === 'cash' ? 'new' : 'pending_payment',
+  };
+}
+
+app.post('/api/orders', rateLimit, async (req, res) => {
+  const s = await getSettings();
+  if (!s.is_open) return fail(res, 400, 'Sorry, we are not taking orders right now.');
+  const f = await buildOrder(req.body || {}, s);
+  if (f.error) return fail(res, 400, f.error);
   const now = Date.now();
   const token = crypto.randomBytes(12).toString('base64url');
   const id = await db.insert(`INSERT INTO orders (token, type, table_no, name, phone, address, notes, items, subtotal, gst, delivery_fee, total,
       payment_method, payment_status, status, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-    token, type, type === 'dinein' ? table : null, name, phone, type === 'delivery' ? address : null, notes || null,
-      JSON.stringify(lines), subtotal, gst, delivery_fee, total, payment_method, 'unpaid',
-      payment_method === 'cash' ? 'new' : 'pending_payment', now, now);
+    token, f.type, f.table_no, f.name, f.phone, f.address, f.notes, f.items, f.subtotal, f.gst, f.delivery_fee, f.total,
+    f.payment_method, 'unpaid', f.status, now, now);
   const order = await getOrderById(id);
   if (order.status === 'new') broadcast('order', order);
   res.json({ token, code: order.code, status: order.status });
+});
+
+// The customer can change their order until the kitchen has it: a UPI order before it is confirmed,
+// a cash order before the shop accepts it.
+const canEdit = (o) => (o.status === 'pending_payment' && o.payment_status !== 'paid')
+  || (o.status === 'new' && o.payment_method === 'cash');
+const MAX_EDITS = 5;
+
+app.put('/api/orders/:token', rateLimit, async (req, res) => {
+  const o = await getOrderByToken(req.params.token);
+  if (!o) return fail(res, 404, 'Order not found');
+  if (!canEdit(o)) return fail(res, 400, 'The kitchen already has this order, so it cannot be changed here. Please call us to change it.');
+  if ((o.edits || 0) >= MAX_EDITS) return fail(res, 400, 'This order has been changed too many times. Please call us to change it.');
+  const s = await getSettings();
+  const f = await buildOrder(req.body || {}, s, o);
+  if (f.error) return fail(res, 400, f.error);
+  const now = Date.now();
+  // only if nobody moved the order on in the meantime (e.g. the shop accepted it a second ago)
+  const r = await db.run(`UPDATE orders SET type = ?, table_no = ?, name = ?, phone = ?, address = ?, notes = ?, items = ?, subtotal = ?, gst = ?,
+      delivery_fee = ?, total = ?, payment_method = ?, status = ?, edits = ?, updated_at = ? WHERE id = ? AND status = ?`,
+    f.type, f.table_no, f.name, f.phone, f.address, f.notes, f.items, f.subtotal, f.gst, f.delivery_fee, f.total,
+    f.payment_method, f.status, (o.edits || 0) + 1, now, o.id, o.status);
+  if (!r.changes) return fail(res, 409, 'The kitchen just took this order, so it cannot be changed now. Please call us.');
+  await staleShots(o.id); // an earlier payment screenshot no longer matches the new order
+  const order = await getOrderById(o.id);
+  // the shop sees cash orders straight away: show them the change (or take the card away if it now waits for UPI)
+  if (o.status === 'new' || order.status === 'new') { broadcast('order', order); if (order.status === 'new') orderEdited(order).catch(() => {}); }
+  res.json({ token: order.token, code: order.code, status: order.status });
+});
+
+// iPhone only allows notifications from a site added to the Home Screen, and the Home Screen app does not
+// share Safari's saved data. This manifest makes that app open straight on the customer's order.
+app.get('/order.webmanifest', (req, res) => {
+  const t = String(req.query.o || '');
+  const start = /^[\w-]{8,40}$/.test(t) ? `/track?o=${t}` : '/';
+  res.type('application/manifest+json').set('Cache-Control', 'no-store').send(JSON.stringify({
+    name: 'Down Town order', short_name: 'Down Town', id: start, start_url: start, scope: '/', display: 'standalone',
+    background_color: '#fbf6f2', theme_color: '#e4252b',
+    icons: [{ src: '/img/icon-192.png', sizes: '192x192', type: 'image/png' }, { src: '/img/icon-512.png', sizes: '512x512', type: 'image/png' }],
+  }));
 });
 
 // Payment options for an order type. With a UPI ID set: UPI for everyone (+ Razorpay only if real keys exist);
@@ -162,7 +215,7 @@ app.get('/api/orders/:token', async (req, res) => {
   const upi = o.payment_method === 'upi' && o.status === 'pending_payment' && s.upi_id
     ? { id: s.upi_id, name: s.upi_name, merchant: s.upi_merchant_name, note: upiNote(o), link: upiLink(o, s) } : null;
   const shot = upi ? publicShot(await latestShot(o.id)) : null;
-  res.json({ order: publicOrder(o), store: STORE, upi, shot, cash: payMethods(s, o.type).includes('cash') });
+  res.json({ order: publicOrder(o), store: STORE, upi, shot, cash: payMethods(s, o.type).includes('cash'), editable: canEdit(o) && (o.edits || 0) < MAX_EDITS });
 });
 
 // ---- Direct UPI (GPay / PhonePe / Paytm to the shop's own UPI ID) ----
@@ -231,6 +284,9 @@ app.post('/api/orders/:token/upi-done', async (req, res) => {
   if (!sh) return fail(res, 400, 'Please upload your payment screenshot first.');
   if (sh.state === 'checking') return fail(res, 400, 'Your screenshot is still being checked. Please wait a moment.');
   if (!sh.result?.pass) return fail(res, 400, sh.result?.message || 'Your screenshot did not pass the checks.');
+  // the check must have been made against this order as it is now
+  if (sh.result.expected?.orderId !== o.code || Math.abs(sh.result.expected.amount - o.total / 100) > 0.001)
+    return fail(res, 400, 'Your order changed after the screenshot was checked. Please upload the screenshot again.');
   // check again for reuse at the moment of confirming (two orders could have been checked at the same time)
   const full = await getShot(sh.id);
   const raw = await db.get('SELECT sha256 FROM pay_shots WHERE id = ?', sh.id);

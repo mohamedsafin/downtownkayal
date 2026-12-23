@@ -1,4 +1,4 @@
-import { $, $$, esc, money, toast, enablePush, pushSupported, localNotify, blinkTitle } from '/common.js';
+import { $, $$, esc, money, toast, enablePush, pushSupported, localNotify, blinkTitle, iosNeedsInstall, iosHelpHTML } from '/common.js';
 import { kotHTML, billHTML, printReceipt } from '/receipt.js';
 
 const orders = new Map(); // id -> order (active ones)
@@ -84,8 +84,8 @@ $('#soundBanner').addEventListener('click', () => {
 // one banner at a time: sound first (it also turns on alerts), then alerts
 function syncBanners() {
   const soundOff = !$('#soundBanner').hidden;
-  const pushOff = (pushState === 'default' || pushState === 'error') && pushSupported();
-  $('#soundBanner').textContent = soundOff && pushOff ? '🔔 Tap here to turn on the order sound and popup alerts' : '🔔 Tap to turn on the order sound';
+  const pushOff = ((pushState === 'default' || pushState === 'error') && pushSupported()) || iosNeedsInstall();
+  $('#soundBanner').textContent = soundOff && pushOff && !iosNeedsInstall() ? '🔔 Tap here to turn on the order sound and popup alerts' : '🔔 Tap to turn on the order sound';
   $('#pushBanner').hidden = soundOff || !pushOff;
 }
 
@@ -132,6 +132,7 @@ function card(o, fresh) {
       <span class="o-time w-${waitCls(o.created_at)}" data-t="${o.created_at}"><i></i>${ago(o.created_at)}</span>
     </div>
     ${o.status === 'out_for_delivery' ? '<div class="o-flag">🛵 Out for delivery</div>' : ''}
+    ${o.edits ? `<div class="o-flag edited">✎ Changed by the customer${o.edits > 1 ? ` (${o.edits} times)` : ''}</div>` : ''}
     <ul class="o-items">${o.items.map((l) => `<li><span class="q">${l.qty}×</span><span>${esc(l.name)}${l.variant ? ` <small>${esc(l.variant)}</small>` : ''}</span></li>`).join('')}</ul>
     ${o.notes ? `<div class="o-note">📝 ${esc(o.notes)}</div>` : ''}
     <div class="o-who"><b>${esc(o.name)}</b><a class="o-call" href="tel:+91${esc(o.phone)}">📞 Call</a></div>
@@ -179,6 +180,15 @@ $('#newBanner').addEventListener('click', () => {
 
 function upsert(o) {
   const isNew = o.status === 'new' && !orders.has(o.id);
+  const prev = orders.get(o.id);
+  if (prev && (o.edits || 0) > (prev.edits || 0)) { // the customer changed an order already on the board
+    freshIds.add(o.id); chime();
+    toast(`#${o.code} was changed by the customer · now ${money(o.total)}`);
+    if (document.hidden) {
+      localNotify(`Order #${o.code} changed · ${money(o.total)}`, { body: o.items.map((l) => `${l.qty}× ${l.name}`).join(', '), tag: `order-${o.code}`, url: '/admin/', sticky: true });
+      blinkTitle(`✎ #${o.code} changed`);
+    }
+  }
   if (['new', 'preparing', 'ready', 'out_for_delivery'].includes(o.status)) orders.set(o.id, o);
   else orders.delete(o.id);
   if (isNew) {
@@ -626,22 +636,12 @@ $('#saveSettings').addEventListener('click', () => {
   saveSettings(patch);
 });
 function renderTableLinks() {
-  const n = Math.min(Math.max(+$('#tables').value || 0, 1), 60);
   $('#siteQr').src = '/api/admin/qr?path=/';
   $('#siteUrl').textContent = location.origin.replace(/^https?:\/\//, '');
   $('#qrWarn').hidden = !/^(localhost|127\.|\[::1\])/.test(location.hostname);
   $('#qrPng').href = '/api/admin/qr?path=/&format=png&download=1';
-  $('#qrPoster').href = `/admin/qr?tables=${n}`;
-  $('#tableLinks').innerHTML = Array.from({ length: n }, (_, i) => {
-    const url = `${location.origin}/?table=${i + 1}`;
-    return `<div><b>T${i + 1}</b><code>${url}</code><button data-copy="${url}">Copy</button></div>`;
-  }).join('');
+  $('#qrPoster').href = '/admin/qr';
 }
-$('#tables').addEventListener('input', renderTableLinks);
-$('#tableLinks').addEventListener('click', (e) => {
-  const u = e.target.dataset.copy;
-  if (u) navigator.clipboard.writeText(u).then(() => toast('Link copied'));
-});
 
 // ---------------- phone alerts (push) ----------------
 function syncPushUI(state) {
@@ -650,10 +650,11 @@ function syncPushUI(state) {
     on: '✓ Alerts are on for this device.',
     default: 'Alerts are off on this device.',
     denied: 'Alerts are blocked. Allow notifications for this site in your browser settings, then reload.',
-    unsupported: 'This browser cannot show alerts. On iPhone, add this page to the Home Screen first.',
+    unsupported: 'This browser cannot show alerts. Try Chrome on Android or a computer.',
     error: `Could not turn on alerts: ${pushError || 'unknown problem'}. Tap "Turn on" to try again.`,
   };
-  $('#pushStatus').textContent = msg[state] || '';
+  if (state === 'unsupported' && iosNeedsInstall()) $('#pushStatus').innerHTML = `<b>On iPhone, alerts work only from the Home Screen app:</b>${iosHelpHTML('Turn on alerts here')}`;
+  else $('#pushStatus').textContent = msg[state] || '';
   $('#pushBtn').hidden = ['on', 'unsupported', 'denied'].includes(state);
   $('#pushTest').hidden = state !== 'on';
   syncBanners();
@@ -672,7 +673,10 @@ async function turnOnPush() {
   } catch (err) { pushFailed(err); }
 }
 $('#pushBtn').addEventListener('click', turnOnPush);
-$('#pushBanner').addEventListener('click', turnOnPush);
+$('#pushBanner').addEventListener('click', () => {
+  if (iosNeedsInstall()) { $('[data-tab=settings]').click(); $('#pushStatus').scrollIntoView({ block: 'center' }); }
+  else turnOnPush();
+});
 $('#alertBtn').addEventListener('click', () => {
   if (pushState === 'on') { $('[data-tab=settings]').click(); toast('Alerts are on. Use "Send a test alert" to check.'); }
   else if (pushState === 'default' || pushState === 'error') turnOnPush();

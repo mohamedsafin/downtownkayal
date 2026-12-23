@@ -59,7 +59,9 @@ function customerMessage(o, prev) {
     case 'ready': return ['Your order is ready', ready[o.type]];
     case 'out_for_delivery': return ['On the way 🛵', 'Your order is out for delivery.'];
     case 'completed': return ['Enjoy your meal!', 'Thanks for ordering from Down Town.'];
-    case 'cancelled': return ['Order cancelled', 'Sorry, we could not take this order. Please call us if you have questions.'];
+    case 'cancelled': return o.payment_status === 'rejected'
+      ? ['Payment not received', 'We could not find your UPI payment, so this order was cancelled. Please call us if money left your account.']
+      : ['Order cancelled', 'Sorry, we could not take this order. Please call us if you have questions.'];
   }
   return null;
 }
@@ -89,6 +91,16 @@ export async function orderChanged(o) {
   let msg = before?.status !== o.status ? customerMessage(o, before?.status) : null;
   if (!msg && paid && before && !before.paid && o.payment_method !== 'cash') msg = ['Payment received ✓', `We've received your ${money(o.total)} payment.`];
   if (msg) send(subs, { title: `${msg[0]} · #${o.code}`, body: msg[1], tag: `order-${o.code}`, url: `/track?o=${o.token}` });
+}
+
+// The customer changed an order the shop can already see
+export async function orderEdited(o) {
+  const items = o.items.map((l) => `${l.qty}× ${l.name}`).join(', ');
+  await send(await db.all(`SELECT * FROM push_subs WHERE role = 'admin'`), {
+    title: `Order #${o.code} changed · ${money(o.total)}`,
+    body: `${o.name} changed their order. Now: ${items}`,
+    tag: `order-${o.code}`, url: '/admin/', sticky: true,
+  });
 }
 
 export async function sendTest() {

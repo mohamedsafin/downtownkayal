@@ -100,6 +100,16 @@ export async function payOnline(token) {
 
 // ---- phone notifications (Web Push) ----
 export const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+// iPhone / iPad (iPadOS reports itself as a Mac with a touch screen)
+export const isIOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+export const isInstalled = () => navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+// On iPhone, notifications work only from the Home Screen app (iOS 16.4 or newer)
+export const iosNeedsInstall = () => isIOS() && !isInstalled();
+export const iosHelpHTML = (what) => `<ol class="ios-steps">
+  <li>Tap the <b>Share</b> button <span class="ios-share" aria-hidden="true"></span> at the bottom of Safari (it may be under <b>⋯</b>)</li>
+  <li>Choose <b>Add to Home Screen</b>, then <b>Add</b></li>
+  <li>Open <b>Down Town</b> from your Home Screen and tap <b>${what}</b></li>
+</ol><p class="ios-note">Needs iOS 16.4 or newer. Use Safari to add it.</p>`;
 const b64ToBytes = (s) => Uint8Array.from(atob((s + '='.repeat((4 - (s.length % 4)) % 4)).replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
 const bytesToB64 = (b) => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 

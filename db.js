@@ -104,6 +104,7 @@ await addColumn('items', 'description', 'TEXT');
 // payment screenshot that confirmed a UPI order, and a summary of its check for the kitchen screen
 await addColumn('orders', 'pay_shot_id', 'INTEGER');
 await addColumn('orders', 'pay_check', 'TEXT');
+await addColumn('orders', 'edits', 'INTEGER');
 
 const putSetting = 'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value';
 

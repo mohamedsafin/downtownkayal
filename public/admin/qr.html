@@ -42,15 +42,11 @@
 </head>
 <body>
   <div class="bar">
-    <b>QR posters · print on A5 (or A4, 2 per sheet)</b>
-    <label>Tables <input type="number" id="n" min="0" max="60"></label>
+    <b>QR poster · print on A5 or A4</b>
     <button class="btn btn-primary" onclick="print()">🖨 Print</button>
   </div>
   <div class="sheets" id="sheets"></div>
   <script type="module">
-    const q = new URLSearchParams(location.search);
-    const n = document.getElementById('n');
-    n.value = Math.min(Math.max(parseInt(q.get('tables') ?? '0', 10) || 0, 0), 60);
     const host = location.host;
 
     function poster(table) {
@@ -68,10 +64,8 @@
       const r = await fetch('/api/admin/me').then((x) => x.json()).catch(() => ({}));
       const box = document.getElementById('sheets');
       if (!r.admin) { box.outerHTML = '<div class="msg">Please <a href="/admin">sign in to the admin page</a> first, then open this page again.</div>'; return; }
-      const t = Math.min(Math.max(+n.value || 0, 0), 60);
-      box.innerHTML = poster(0) + Array.from({ length: t }, (_, i) => poster(i + 1)).join('');
+      box.innerHTML = poster(0);
     }
-    n.addEventListener('change', render);
     render();
   </script>
 </body>
