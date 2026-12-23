@@ -116,11 +116,13 @@
           </div>
           <div class="a-card">
             <h3>Payments</h3>
-            <p class="muted small">Customers pay your UPI ID from GPay, PhonePe or Paytm (no fees), then enter the 12-digit transaction ID. Check the money arrived, then tap <b>Payment received</b> on the order.</p>
+            <p class="muted small">Customers pay your UPI ID from GPay, PhonePe or Paytm (no fees), then upload the payment screenshot. The website checks the screenshot, but it cannot see your bank account: check the money arrived in your UPI app, then tap <b>Payment received</b> on the order.</p>
             <div class="form-2">
               <label class="field"><span>Your UPI ID</span><input data-set="upi_id" data-text placeholder="shopname@okaxis" autocomplete="off"></label>
               <label class="field"><span>Name shown to customers</span><input data-set="upi_name" data-text maxlength="50"></label>
+              <label class="field"><span>Merchant name on payment screenshots</span><input data-set="upi_merchant_name" data-text maxlength="60" placeholder="MMA FOODS"></label>
             </div>
+            <p class="muted small">The merchant name must match what GPay shows after paying your UPI ID (for example MMA FOODS). Screenshots with a different name are not accepted.</p>
             <button class="btn btn-primary" id="saveUpi">Save UPI details</button>
             <label class="row-switch" style="margin-top:10px"><span><b>Allow cash on delivery</b><small>Delivery orders only. Takeaway and dine-in always pay by UPI first.</small></span><span class="switch"><input type="checkbox" data-set="cod_enabled"><span></span></span></label>
             <p class="muted small" id="rzpStatus" style="margin-top:12px"></p>
@@ -192,6 +194,18 @@
         <button class="btn btn-primary" id="ipSave">Save</button>
       </div>
     </form>
+  </dialog>
+
+  <!-- payment screenshot review -->
+  <dialog class="item-panel" id="shotPanel">
+    <div class="shot-form">
+      <div class="ip-head"><h2 id="spTitle">Payment screenshot</h2><button type="button" class="ip-x" data-close aria-label="Close">✕</button></div>
+      <div class="ip-body" id="spBody"></div>
+      <div class="ip-foot" id="spFoot">
+        <button type="button" class="del-link" id="spReject">Reject payment</button>
+        <button type="button" class="btn btn-green" id="spPaid">✓ Payment received</button>
+      </div>
+    </div>
   </dialog>
 
   <script type="module" src="/admin/admin.js"></script>

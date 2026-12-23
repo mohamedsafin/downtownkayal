@@ -104,7 +104,7 @@ const b64ToBytes = (s) => Uint8Array.from(atob((s + '='.repeat((4 - (s.length % 
 const bytesToB64 = (b) => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 
 // Subscribes this phone and registers it at `savePath`. With ask=false it only renews an existing permission.
-// Returns 'on', 'default' (not asked yet), 'denied' or 'unsupported'.
+// Returns 'on', 'default' (not asked yet), 'denied' or 'unsupported'. Throws an Error with a plain reason if a step fails.
 export async function enablePush(savePath, ask = true) {
   if (!pushSupported()) return 'unsupported';
   if (Notification.permission === 'denied') return 'denied';
@@ -113,17 +113,54 @@ export async function enablePush(savePath, ask = true) {
     const p = await Notification.requestPermission();
     if (p !== 'granted') return p === 'denied' ? 'denied' : 'default';
   }
-  const reg = await navigator.serviceWorker.register('/sw.js');
-  await navigator.serviceWorker.ready;
-  const { key } = await (await fetch('/api/push/key')).json();
-  let sub = await reg.pushManager.getSubscription();
-  // the server's key changes if its database was reset: subscribe again with the new one
-  if (sub && sub.options?.applicationServerKey && bytesToB64(sub.options.applicationServerKey) !== key) { await sub.unsubscribe(); sub = null; }
-  sub ??= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(key) });
-  const r = await fetch(savePath, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ subscription: sub.toJSON() }) });
-  if (!r.ok) throw new Error('Could not turn on notifications');
+  const step = async (why, fn) => { try { return await fn(); } catch (e) { throw new Error(`${why} (${e.message || e})`); } };
+  const reg = await step('Could not start the alert service', async () => {
+    await navigator.serviceWorker.register('/sw.js');
+    return navigator.serviceWorker.ready;
+  });
+  const { key } = await step('Could not reach the shop server. Check your internet', async () => {
+    const r = await fetch('/api/push/key'); if (!r.ok) throw new Error('HTTP ' + r.status); return r.json();
+  });
+  const sub = await step('This browser refused to register for alerts. Try Chrome, or check that Google services are allowed', async () => {
+    let s = await reg.pushManager.getSubscription();
+    // the server's key changes if its database was reset: subscribe again with the new one
+    if (s && s.options?.applicationServerKey && bytesToB64(s.options.applicationServerKey) !== key) { await s.unsubscribe(); s = null; }
+    return s ?? reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(key) });
+  });
+  await step('Could not save this device on the server', async () => {
+    const r = await fetch(savePath, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ subscription: sub.toJSON() }) });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'HTTP ' + r.status);
+  });
   return 'on';
 }
+
+// Shows a popup notification from this page (used when the tab is in the background).
+// Phones only allow notifications from the service worker, so prefer that. Same `tag` = replaces, never stacks.
+export async function localNotify(title, { body = '', tag, url = location.pathname + location.search, sticky = false } = {}) {
+  if (!('Notification' in window) || Notification.permission !== 'granted') return false;
+  const opts = { body, tag, renotify: !!tag, icon: '/img/icon-192.png', requireInteraction: sticky,
+    vibrate: sticky ? [300, 120, 300, 120, 600] : [200, 100, 200], data: { url } };
+  try {
+    const reg = 'serviceWorker' in navigator && (await navigator.serviceWorker.getRegistration('/'));
+    if (reg) { await reg.showNotification(title, opts); return true; }
+    const n = new Notification(title, opts);
+    n.onclick = () => { window.focus(); n.close(); };
+    return true;
+  } catch { return false; }
+}
+
+// While the tab is hidden, blink its title so the waiting order is easy to spot among other tabs.
+let blinkTimer, baseTitle;
+export function blinkTitle(msg) {
+  if (!document.hidden) return;
+  baseTitle ??= document.title;
+  clearInterval(blinkTimer);
+  let on = false;
+  blinkTimer = setInterval(() => { on = !on; document.title = on ? msg : baseTitle; }, 1000);
+}
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && blinkTimer) { clearInterval(blinkTimer); blinkTimer = null; document.title = baseTitle; }
+});
 
 // Short three-note chime (needs one tap on the page first, as browsers block sound until then)
 let ctx;

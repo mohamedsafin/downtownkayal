@@ -127,6 +127,8 @@ export const defaultSettings = {
   upi_id: '7933046183@indianbk',
   upi_name: 'Down Town Kayalpattinam',
   cod_enabled: '1',
+  // name the bank shows after a UPI payment (checked on payment screenshots)
+  upi_merchant_name: 'MMA FOODS',
 };
 
 // Short descriptions shown on the menu and in the item detail view.

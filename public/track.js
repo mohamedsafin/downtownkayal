@@ -1,8 +1,10 @@
-import { $, esc, money, api, toast, recentOrders, payOnline, enablePush, pushSupported, chime } from './common.js';
+import { $, esc, money, api, toast, recentOrders, payOnline, enablePush, pushSupported, chime, localNotify, blinkTitle } from './common.js';
 import { billHTML, printReceipt } from './receipt.js';
 
 const token = new URLSearchParams(location.search).get('o');
 let timer, last = '', lastStatus = '';
+// payment screenshot state (kept outside render so a refresh doesn't lose it)
+let shot = null, preview = null, uploading = false, shotTimer = null, upiNow = null, orderNow = null;
 const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 const isAndroid = /Android/i.test(navigator.userAgent);
 // Link that opens Google Pay itself (not the "choose an app" list), with the amount filled in
@@ -19,7 +21,7 @@ const typeLabel = { delivery: '🛵 Delivery', takeaway: '🛍️ Takeaway', din
 function headline(o) {
   switch (o.status) {
     case 'pending_payment': return o.payment_method === 'upi'
-      ? ['Complete your payment', `Pay ${money(o.total)} by UPI, then enter the transaction ID. Your order is confirmed only after that.`, 'pending']
+      ? ['Complete your payment', `Pay ${money(o.total)} by UPI, then upload the payment screenshot. Your order is confirmed only after that.`, 'pending']
       : ['Payment pending', 'Complete payment to send your order to the kitchen.', 'pending'];
     case 'new': return ['Order received!', 'The kitchen will confirm it in a moment.', ''];
     case 'preparing': return ['Cooking now 🔥', 'Your food is being freshly prepared.', ''];
@@ -27,7 +29,9 @@ function headline(o) {
       : o.type === 'dinein' ? ['Coming to your table', 'Your order is ready.', ''] : ['Ready for pickup!', 'Show this order number at the counter.', ''];
     case 'out_for_delivery': return ['On the way 🛵', 'Your order is out for delivery.', ''];
     case 'completed': return [`${finalWord[o.type]} ✓`, 'Thanks for ordering from Down Town. Enjoy!', 'done'];
-    case 'cancelled': return ['Order cancelled', 'Sorry! Please call us if you have any questions.', 'cancel'];
+    case 'cancelled': return o.payment_status === 'rejected'
+      ? ['Payment not received', 'We could not find your UPI payment for this order, so it was cancelled. If money left your account, please call us with the payment screenshot.', 'cancel']
+      : ['Order cancelled', 'Sorry! Please call us if you have any questions.', 'cancel'];
   }
   return [o.status, '', ''];
 }
@@ -90,8 +94,9 @@ function render(o, store, upi) {
 
   $('#notifyBtn')?.addEventListener('click', async () => {
     try { pushState = await enablePush(`/api/orders/${encodeURIComponent(token)}/push`, true); }
-    catch { pushState = 'error'; }
+    catch (err) { pushState = 'error'; toast(err.message, 'error'); }
     if (pushState === 'on') toast('Done! We\'ll notify you when your order is ready.');
+    if (pushState === 'denied') toast('Notifications are blocked for this site. Allow them in your browser settings.', 'error');
     render(o, store, upi);
   });
   $('#billBtn')?.addEventListener('click', () => showBill(o, store));
@@ -104,17 +109,10 @@ function render(o, store, upi) {
   $('#copyUpi')?.addEventListener('click', async () => {
     try { await navigator.clipboard.writeText(upi.id); toast('UPI ID copied'); } catch { toast(upi.id); }
   });
-  $('#upiRef')?.addEventListener('input', (e) => {
-    e.target.value = e.target.value.replace(/\D/g, '').slice(0, 12);
-    $('#upiDone').disabled = e.target.value.length !== 12;
+  $('#copyNote')?.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(upi.note); toast('Payment note copied'); } catch { toast(upi.note); }
   });
-  $('#upiDone')?.addEventListener('click', async (e) => {
-    e.target.disabled = true;
-    try {
-      await api(`/api/orders/${token}/upi-done`, { body: { ref: $('#upiRef').value } });
-      toast('Order confirmed! It is with the kitchen now.'); refresh();
-    } catch (err) { toast(err.message, 'error'); e.target.disabled = false; }
-  });
+  if (upi && o.status === 'pending_payment') { upiNow = upi; orderNow = o; bindShot(); }
   $('#cashBtn')?.addEventListener('click', async () => {
     try { await api(`/api/orders/${token}/pay-cash`, { body: {} }); refresh(); } catch (err) { toast(err.message, 'error'); }
   });
@@ -132,12 +130,120 @@ function upiPanel(o, upi) {
         <button class="upi-id" id="copyUpi" title="Copy UPI ID">${esc(upi.id)} <span>Copy</span></button></div>
     </div>
 
-    <div class="pay-step"><span class="n">2</span><div><b>Enter the transaction ID</b><small>Required to confirm your order</small></div></div>
-    <label class="field utr"><input id="upiRef" inputmode="numeric" autocomplete="off" maxlength="12" placeholder="12-digit UPI transaction ID"></label>
-    <p class="utr-help">In GPay: open the payment → copy the <b>UPI transaction ID</b>. In PhonePe it's called <b>UTR</b>.</p>
-    <button class="btn btn-dark btn-block" id="upiDone" disabled>Confirm my order</button>
+    <p class="note-help">Paying by typing the UPI ID? Add this note: <button class="upi-id" id="copyNote" title="Copy payment note">${esc(upi.note)} <span>Copy</span></button></p>
+
+    <div class="pay-step"><span class="n">2</span><div><b>Upload your successful payment screenshot</b><small>Required to confirm your order</small></div></div>
+    <div class="shot-howto">
+      ${sampleReceipt(o, upi)}
+      <div class="shot-rules">
+        <p>After paying, take a screenshot of the <b>payment successful</b> screen and upload it here. It must show:</p>
+        <ul>
+          <li>Merchant name: <b>${esc(upi.merchant)}</b></li>
+          <li>UPI ID: <b>${esc(upi.id)}</b></li>
+          <li>Amount: <b>${money(o.total)}</b></li>
+          <li>Payment note with your order ID: <b>${esc(o.code)}</b></li>
+        </ul>
+        <p class="warn-line">Screenshots with wrong or missing details are not accepted.</p>
+      </div>
+    </div>
+    <div id="shotBox"></div>
+    <button class="btn btn-primary btn-block" id="upiDone" disabled>Confirm my order</button>
+    <p class="utr-help">Stuck? Call us on <a href="tel:+919381818171">093818 18171</a> and we'll help.</p>
     ${cashOk ? `<button class="btn btn-ghost btn-block" id="cashBtn">${o.type === 'delivery' ? 'Pay cash on delivery instead' : 'Pay at the counter instead'}</button>` : ''}
   </div>`;
+}
+
+// ---- payment screenshot ----
+// A small example of the screen to upload, filled with this order's own details
+function sampleReceipt(o, upi) {
+  return `<figure class="sample-receipt" aria-label="Example of a payment screenshot">
+    <figcaption>Example</figcaption>
+    <div class="sr-av">${esc((upi.merchant || 'M')[0])}</div>
+    <div class="sr-to"><mark>To ${esc(upi.merchant)}</mark></div>
+    <div class="sr-upi"><mark>${esc(upi.id)}</mark></div>
+    <div class="sr-amt"><mark>${money(o.total)}</mark></div>
+    <div class="sr-ok">✓ Completed</div>
+    <div class="sr-note"><mark>${esc(upi.note)}</mark></div>
+  </figure>`;
+}
+
+function shotHTML() {
+  if (uploading) return `<div class="shot-card"><div class="shot-prev">${preview ? `<img src="${preview}" alt="Your screenshot">` : ''}</div>
+    <div class="shot-state"><span class="spin"></span> Uploading…</div></div>`;
+  if (!shot) return `<label class="shot-drop">
+      <input type="file" id="shotFile" accept="image/png,image/jpeg,image/webp" hidden>
+      <span class="shot-ico">📷</span><b>Upload screenshot</b><small>PNG or JPG from your gallery</small>
+    </label>`;
+  const checking = shot.state === 'checking';
+  return `<div class="shot-card ${checking ? '' : shot.pass ? 'ok' : 'bad'}">
+    <div class="shot-prev">${preview ? `<img src="${preview}" alt="Your screenshot">` : '<span class="shot-ico">🖼️</span>'}</div>
+    <div class="shot-body">
+      ${checking ? `<div class="shot-state"><span class="spin"></span> Checking your screenshot… this can take up to a minute.</div>`
+        : `<div class="shot-state ${shot.pass ? 'ok' : 'bad'}">${shot.pass ? '✓ Payment screenshot verified' : '✕ Not accepted'}</div>
+           ${shot.pass ? '' : `<p class="shot-msg">${esc(shot.message || 'This screenshot does not match your order.')}</p>`}
+           <ul class="checks">${(shot.checks || []).map((c) => `<li class="${c.ok ? 'ok' : 'bad'}"><span>${c.ok ? '✓' : '✕'}</span>${esc(c.label)}<small>${c.ok ? (c.key === 'duplicate' ? 'Passed' : 'Verified') : esc(c.detail)}</small></li>`).join('')}</ul>`}
+      <div class="shot-actions">
+        <button class="btn btn-outline" id="shotRemove" ${checking ? 'disabled' : ''}>Remove</button>
+        <label class="btn btn-outline ${checking ? 'disabled' : ''}">Replace<input type="file" id="shotFile2" accept="image/png,image/jpeg,image/webp" hidden ${checking ? 'disabled' : ''}></label>
+      </div>
+    </div>
+  </div>`;
+}
+
+function drawShot() {
+  const box = $('#shotBox');
+  if (!box) return;
+  box.innerHTML = shotHTML();
+  const done = $('#upiDone');
+  // the button only follows the server's verdict; the server checks again when it is pressed
+  if (done) done.disabled = !(shot && shot.state === 'done' && shot.pass);
+  for (const id of ['#shotFile', '#shotFile2']) $(id)?.addEventListener('change', (e) => e.target.files[0] && uploadShot(e.target.files[0]));
+  $('#shotRemove')?.addEventListener('click', () => { clearShot(); drawShot(); });
+}
+
+function clearShot() {
+  if (preview) URL.revokeObjectURL(preview);
+  preview = null; shot = null; clearTimeout(shotTimer);
+}
+
+async function uploadShot(file) {
+  if (!/^image\/(png|jpeg|webp)$/.test(file.type)) return toast('Please choose a PNG or JPG screenshot.', 'error');
+  if (file.size > 8 * 1024 * 1024) return toast('That image is too large. Please upload the screenshot itself (under 8 MB).', 'error');
+  clearShot();
+  preview = URL.createObjectURL(file); uploading = true; drawShot();
+  try {
+    const r = await fetch(`/api/orders/${encodeURIComponent(token)}/screenshot`, { method: 'POST', headers: { 'Content-Type': file.type }, body: file });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || 'Upload failed. Please try again.');
+    shot = d.shot;
+  } catch (err) { toast(err.message, 'error'); clearShot(); }
+  uploading = false; drawShot(); pollShot();
+}
+
+async function pollShot() {
+  clearTimeout(shotTimer);
+  if (!shot || shot.state !== 'checking') return;
+  shotTimer = setTimeout(async () => {
+    try {
+      const d = await api(`/api/orders/${encodeURIComponent(token)}/screenshot`);
+      if (d.shot && d.shot.id === shot.id) shot = d.shot;
+    } catch {}
+    drawShot();
+    if (shot?.state === 'checking') pollShot();
+    else if (shot?.pass) toast('Screenshot verified. Tap "Confirm my order".');
+  }, 1500);
+}
+
+function bindShot() {
+  drawShot(); pollShot();
+  $('#upiDone')?.addEventListener('click', async (e) => {
+    e.target.disabled = true;
+    try {
+      await api(`/api/orders/${encodeURIComponent(token)}/upi-done`, { body: {} });
+      clearShot();
+      toast('Order confirmed! It is with the kitchen now.'); refresh();
+    } catch (err) { toast(err.message, 'error'); drawShot(); }
+  });
 }
 
 // ---- order updates on the customer's phone ----
@@ -175,12 +281,18 @@ function renderRecent() {
 
 async function refresh() {
   try {
-    const { order, store, upi, cash } = await api(`/api/orders/${encodeURIComponent(token)}`);
+    const { order, store, upi, cash, shot: serverShot } = await api(`/api/orders/${encodeURIComponent(token)}`);
     cashOk = !!cash;
+    if (!shot && !uploading && serverShot) shot = serverShot; // an earlier upload (e.g. after reopening the page)
     const sig = JSON.stringify(order);
     if (lastStatus && order.status !== lastStatus && order.status !== 'new') {
       chime(); // ring while the page is open
-      toast(headline(order)[0]);
+      const [title, body] = headline(order);
+      toast(title);
+      if (document.hidden) { // in another tab or app: pop up a notification (same tag as the push one, so never twice)
+        localNotify(`${title} · #${order.code}`, { body, tag: `order-${order.code}` });
+        blinkTitle(`🔔 ${title}`);
+      }
     }
     lastStatus = order.status;
     if (pushState === 'renew' && !['completed', 'cancelled'].includes(order.status)) {

@@ -13,10 +13,13 @@
     "build:3d": "esbuild src/bucket3d.js --bundle --minify --format=esm --target=es2020 --outfile=public/js/bucket3d.js"
   },
   "dependencies": {
+    "@tesseract.js-data/eng": "^1.0.0",
     "compression": "^1.8.2",
     "express": "^4.21.2",
     "pg": "^8.23.1",
     "qrcode": "^1.5.4",
+    "sharp": "^0.35.6",
+    "tesseract.js": "^7.0.0",
     "web-push": "^3.6.7"
   },
   "devDependencies": {

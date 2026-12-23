@@ -6,6 +6,7 @@ import QRCode from 'qrcode';
 import compression from 'compression';
 import { db, usingPostgres, getSettings, setSettings, getMenu, getItem, rowToOrder } from './db.js';
 import { vapidPublicKey, saveSubscription, orderChanged, sendTest } from './push.js';
+import { saveShot, latestShot, shotCount, getShot } from './payshot.js';
 
 const PORT = Number(process.env.PORT) || 3000;
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'downtown123';
@@ -150,7 +151,7 @@ function payMethods(s, type) {
 
 // Customer-facing view of an order (no internal ids)
 function publicOrder(o) {
-  const { id, rzp_order_id, rzp_payment_id, phone, ...rest } = o;
+  const { id, rzp_order_id, rzp_payment_id, phone, pay_check, pay_shot_id, ...rest } = o;
   return { ...rest, phone: phone ? `••••••${phone.slice(-4)}` : null };
 }
 
@@ -159,14 +160,16 @@ app.get('/api/orders/:token', async (req, res) => {
   if (!o) return fail(res, 404, 'Order not found');
   const s = await getSettings();
   const upi = o.payment_method === 'upi' && o.status === 'pending_payment' && s.upi_id
-    ? { id: s.upi_id, name: s.upi_name, link: upiLink(o, s) } : null;
-  res.json({ order: publicOrder(o), store: STORE, upi, cash: payMethods(s, o.type).includes('cash') });
+    ? { id: s.upi_id, name: s.upi_name, merchant: s.upi_merchant_name, note: upiNote(o), link: upiLink(o, s) } : null;
+  const shot = upi ? publicShot(await latestShot(o.id)) : null;
+  res.json({ order: publicOrder(o), store: STORE, upi, shot, cash: payMethods(s, o.type).includes('cash') });
 });
 
 // ---- Direct UPI (GPay / PhonePe / Paytm to the shop's own UPI ID) ----
 // The amount is pre-filled, but UPI gives no confirmation back to us, so staff verify it in their UPI app.
+const upiNote = (o) => `Down Town order ${o.code}`;
 function upiLink(o, s) {
-  const q = new URLSearchParams({ pa: s.upi_id, pn: s.upi_name, am: (o.total / 100).toFixed(2), cu: 'INR', tn: `Down Town order ${o.code}` });
+  const q = new URLSearchParams({ pa: s.upi_id, pn: s.upi_name, am: (o.total / 100).toFixed(2), cu: 'INR', tn: upiNote(o) });
   return `upi://pay?${q.toString().replace(/\+/g, '%20').replace(/%40/g, '@')}`;
 }
 
@@ -187,17 +190,59 @@ app.get('/api/orders/:token/upi-qr.svg', async (req, res) => {
   res.type('image/svg+xml').set('Cache-Control', 'no-store').send(svg);
 });
 
-// Customer has paid and entered the UPI transaction ID (UTR) → only now does the order reach the kitchen,
-// marked UNPAID until staff see the money in their UPI app.
+// ---- UPI payment screenshot ----
+// What the customer sees about their latest screenshot (no OCR text, no staff-only warnings)
+const publicShot = (sh) => sh && {
+  id: sh.id, state: sh.state,
+  pass: !!sh.result?.pass, message: sh.result?.message || null,
+  checks: (sh.result?.checks || []).map(({ key, label, ok, detail }) => ({ key, label, ok, detail })),
+};
+const SHOT_TYPES = { 'image/jpeg': [0xff, 0xd8, 0xff], 'image/png': [0x89, 0x50, 0x4e, 0x47], 'image/webp': [0x52, 0x49, 0x46, 0x46] };
+
+app.post('/api/orders/:token/screenshot', express.raw({ type: 'image/*', limit: '8mb' }), async (req, res) => {
+  const o = await getOrderByToken(req.params.token);
+  if (!o || o.payment_method !== 'upi' || o.status !== 'pending_payment') return fail(res, 400, 'This order is not waiting for a UPI payment.');
+  const mime = String(req.headers['content-type'] || '').split(';')[0];
+  const buf = req.body, sig = SHOT_TYPES[mime];
+  if (!sig || !Buffer.isBuffer(buf) || buf.length < 1000 || !sig.every((b, i) => buf[i] === b))
+    return fail(res, 400, 'Please upload the screenshot as a JPG, PNG or WebP image.');
+  if (await shotCount(o.id) >= 10) return fail(res, 429, 'Too many uploads for this order. Please call us and we will help.');
+  try {
+    const id = await saveShot(o, buf, mime);
+    res.json({ shot: { id, state: 'checking', pass: false, checks: [] } });
+  } catch (e) {
+    if (e.status) return fail(res, e.status, e.message);
+    fail(res, 400, 'We could not open this image. Please upload the screenshot again.');
+  }
+});
+
+app.get('/api/orders/:token/screenshot', async (req, res) => {
+  const o = await getOrderByToken(req.params.token);
+  if (!o) return fail(res, 404, 'Order not found');
+  res.set('Cache-Control', 'no-store').json({ shot: publicShot(await latestShot(o.id)) });
+});
+
+// "Confirm my order": allowed only when the server's own check of the latest screenshot passed.
+// The order then reaches the kitchen marked UNPAID until staff see the money in their UPI app.
 app.post('/api/orders/:token/upi-done', async (req, res) => {
   const o = await getOrderByToken(req.params.token);
   if (!o || o.payment_method !== 'upi' || o.status !== 'pending_payment') return fail(res, 400, 'Not possible for this order');
-  const ref = String(req.body?.ref || '').replace(/\s/g, '');
-  if (!/^\d{12}$/.test(ref)) return fail(res, 400, 'Enter the 12-digit UPI transaction ID from your payment app.');
-  if (await db.get('SELECT 1 AS x FROM orders WHERE upi_ref = ? AND id != ?', ref, o.id))
-    return fail(res, 400, 'This transaction ID was already used for another order. Please check and try again.');
+  const sh = await latestShot(o.id);
+  if (!sh) return fail(res, 400, 'Please upload your payment screenshot first.');
+  if (sh.state === 'checking') return fail(res, 400, 'Your screenshot is still being checked. Please wait a moment.');
+  if (!sh.result?.pass) return fail(res, 400, sh.result?.message || 'Your screenshot did not pass the checks.');
+  // check again for reuse at the moment of confirming (two orders could have been checked at the same time)
+  const full = await getShot(sh.id);
+  const raw = await db.get('SELECT sha256 FROM pay_shots WHERE id = ?', sh.id);
+  const reused = await db.get(`SELECT o.id FROM orders o JOIN pay_shots p ON p.id = o.pay_shot_id
+    WHERE p.sha256 = ? AND o.id != ? LIMIT 1`, raw.sha256, o.id);
+  const utr = full.result.extracted?.utr || null;
+  const utrUsed = utr ? await db.get('SELECT 1 AS x FROM orders WHERE upi_ref = ? AND id != ?', utr, o.id) : null;
+  if (reused || utrUsed) return fail(res, 400, 'This payment screenshot was already used for another order.');
+  const check = { pass: true, review: !!full.result.review, warnings: full.result.warnings || [], utr, shot: sh.id };
   const now = Date.now();
-  await db.run(`UPDATE orders SET status = 'new', upi_ref = ?, created_at = ?, updated_at = ? WHERE id = ?`, ref, now, now, o.id);
+  await db.run(`UPDATE orders SET status = 'new', upi_ref = ?, pay_shot_id = ?, pay_check = ?, created_at = ?, updated_at = ? WHERE id = ?`,
+    utr, sh.id, JSON.stringify(check), now, now, o.id);
   broadcast('order', await getOrderById(o.id));
   res.json({ ok: true });
 });
@@ -377,9 +422,16 @@ app.get('/api/admin/stats', async (_req, res) => {
 app.patch('/api/admin/orders/:id', async (req, res) => {
   const o = await getOrderById(req.params.id);
   if (!o) return fail(res, 404, 'Order not found');
-  const { status, paid } = req.body || {};
+  const { status, paid, payReject } = req.body || {};
   const now = Date.now();
-  if (status) {
+  if (payReject === true) {
+    // staff checked their UPI app and the money is not there: cancel the order and tell the customer why
+    if (o.payment_method !== 'upi' || o.payment_status === 'paid') return fail(res, 400, 'Only an unpaid UPI order can have its payment rejected');
+    if (!(FLOW[o.status] || []).includes('cancelled')) return fail(res, 400, `Cannot cancel an order that is ${o.status}`);
+    const check = { ...(o.pay_check || {}), rejected: true, rejected_at: now };
+    await db.run(`UPDATE orders SET status = 'cancelled', payment_status = 'rejected', pay_check = ?, updated_at = ? WHERE id = ?`,
+      JSON.stringify(check), now, o.id);
+  } else if (status) {
     if (!(FLOW[o.status] || []).includes(status)) return fail(res, 400, `Cannot move order from ${o.status} to ${status}`);
     if (status === 'out_for_delivery' && o.type !== 'delivery') return fail(res, 400, 'Not a delivery order');
     await db.run('UPDATE orders SET status = ?, updated_at = ? WHERE id = ?', status, now, o.id);
@@ -472,6 +524,19 @@ async function prunePhotos() {
     if (!used.has(Number(id))) await db.run('DELETE FROM photos WHERE id = ?', id);
 }
 
+// Payment screenshots for staff: the image and everything that was read from it
+app.get('/api/admin/shots/:id', async (req, res) => {
+  const sh = Number.isInteger(Number(req.params.id)) ? await getShot(Number(req.params.id)) : null;
+  if (!sh) return fail(res, 404, 'Screenshot not found');
+  const { data, mime, ...info } = sh;
+  res.json({ shot: { ...info, image: `/api/admin/shots/${sh.id}/image` } });
+});
+app.get('/api/admin/shots/:id/image', async (req, res) => {
+  const sh = Number.isInteger(Number(req.params.id)) ? await getShot(Number(req.params.id)) : null;
+  if (!sh) return res.status(404).end();
+  res.type(sh.mime).set('Cache-Control', 'private, max-age=3600').set('X-Content-Type-Options', 'nosniff').send(Buffer.from(sh.data));
+});
+
 // QR code that opens this website (or a table's ordering link). Uses the address the admin is browsing on,
 // so it is always right for wherever the site is hosted.
 app.get('/api/admin/qr', async (req, res) => {
@@ -494,6 +559,7 @@ app.put('/api/admin/settings', async (req, res) => {
     if (b.upi_id && !/^[a-z0-9._-]{2,256}@[a-z]{2,64}$/.test(b.upi_id)) return fail(res, 400, 'That does not look like a UPI ID (example: downtown@okaxis).');
   }
   if ('upi_name' in b) b.upi_name = String(b.upi_name || '').trim().slice(0, 50);
+  if ('upi_merchant_name' in b) b.upi_merchant_name = String(b.upi_merchant_name || '').replace(/\s+/g, ' ').trim().slice(0, 60);
   await setSettings(b);
   const s = await getSettings();
   broadcast('settings', s);

@@ -1,4 +1,4 @@
-import { $, $$, esc, money, toast, enablePush, pushSupported } from '/common.js';
+import { $, $$, esc, money, toast, enablePush, pushSupported, localNotify, blinkTitle } from '/common.js';
 import { kotHTML, billHTML, printReceipt } from '/receipt.js';
 
 const orders = new Map(); // id -> order (active ones)
@@ -36,11 +36,14 @@ function showLogin() {
 $('#loginForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   $('#loginErr').textContent = '';
+  // ask for notification permission right on the tap (browsers only allow it from a tap)
+  const asked = pushSupported() && Notification.permission === 'default' ? Notification.requestPermission().catch(() => {}) : null;
   try {
     await api('/api/admin/login', { body: { password: $('#pw').value } });
     $('#pw').value = '';
     unlockAudio(); // the login tap counts as a user gesture
     start();
+    asked?.then(() => enablePush('/api/admin/push', false).then(syncPushUI).catch(pushFailed));
   } catch (err) { $('#loginErr').textContent = err.message; }
 });
 const logout = async () => { await api('/api/admin/logout', { body: {} }).catch(() => {}); showLogin(); };
@@ -51,6 +54,7 @@ $('#logoutBtn2').addEventListener('click', logout);
 function unlockAudio() {
   try { audio ??= new AudioContext(); audio.resume(); } catch {}
   $('#soundBanner').hidden = true;
+  syncBanners();
 }
 function chime() {
   if (!soundOn || !audio || audio.state !== 'running') return;
@@ -73,7 +77,17 @@ $('#soundBtn').addEventListener('click', () => {
   soundOn = !soundOn; localStorage.setItem('dt_sound', soundOn ? '1' : '0');
   unlockAudio(); syncSoundBtn(); if (soundOn) chime();
 });
-$('#soundBanner').addEventListener('click', () => { unlockAudio(); chime(); });
+$('#soundBanner').addEventListener('click', () => {
+  unlockAudio(); chime();
+  if (pushState === 'default' || pushState === 'error') turnOnPush();
+});
+// one banner at a time: sound first (it also turns on alerts), then alerts
+function syncBanners() {
+  const soundOff = !$('#soundBanner').hidden;
+  const pushOff = (pushState === 'default' || pushState === 'error') && pushSupported();
+  $('#soundBanner').textContent = soundOff && pushOff ? '🔔 Tap here to turn on the order sound and popup alerts' : '🔔 Tap to turn on the order sound';
+  $('#pushBanner').hidden = soundOff || !pushOff;
+}
 
 // ---------------- live orders ----------------
 const mins = (t) => Math.floor((Date.now() - t) / 60000);
@@ -86,11 +100,21 @@ function payBox(o) {
   const paid = o.payment_status === 'paid';
   if (paid) return `<div class="o-paybox ok"><span>✓ ${{ upi: 'Paid by UPI', online: 'Paid online', cash: 'Paid in cash' }[o.payment_method]}</span><b>${money(o.total)}</b></div>`;
   if (o.payment_method === 'upi') return `<div class="o-paybox check">
-      <div><small>Check your UPI app for</small><b>${money(o.total)}</b>
+      <div class="o-payrow"><div><small>Check your UPI app for</small><b>${money(o.total)}</b>
         <div class="utr">Transaction ID <code>${esc(o.upi_ref || '—')}</code></div></div>
-      <button class="btn btn-green" data-act="paid">✓ Payment received</button></div>`;
+      <button class="btn btn-green" data-act="paid">✓ Payment received</button></div>
+      ${shotLine(o)}</div>`;
   return `<div class="o-paybox cash"><div><small>${o.type === 'delivery' ? 'Collect cash on delivery' : 'Collect at the counter'}</small><b>${money(o.total)}</b></div>
       <button class="btn btn-outline" data-act="paid">Mark paid</button></div>`;
+}
+
+// what the screenshot check found, shown on the order card
+function shotLine(o) {
+  const c = o.pay_check;
+  if (!o.pay_shot_id || !c) return '<div class="o-shot none"><span>No payment screenshot</span></div>';
+  const n = (c.warnings || []).length;
+  return `<div class="o-shot ${n ? 'warn' : 'ok'}"><span>${n ? `⚠ Screenshot OK, ${n} warning${n > 1 ? 's' : ''}` : '✓ Screenshot checks passed'}</span>
+    <button data-shot="${o.pay_shot_id}">View screenshot</button></div>`;
 }
 
 function card(o, fresh) {
@@ -161,6 +185,12 @@ function upsert(o) {
     freshIds.add(o.id);
     chime();
     toast(`New order #${o.code} · ${money(o.total)}`);
+    if (document.hidden) {
+      // backup for when push is off or slow: same tag as the push alert, so it never shows twice
+      const items = o.items.map((l) => `${l.qty}× ${l.name}`).join(', ');
+      localNotify(`New order #${o.code} · ${money(o.total)}`, { body: `${typeName[o.type]} · ${o.name}\n${items}`, tag: `order-${o.code}`, url: '/admin/', sticky: true });
+      blinkTitle(`🔔 New order #${o.code}`);
+    }
   }
   renderBoard();
 }
@@ -169,6 +199,8 @@ const nextStage = { preparing: 'kitchen', ready: 'ready', out_for_delivery: 'rea
 $('#board').addEventListener('click', async (e) => {
   const pr = e.target.closest('[data-print]');
   if (pr) return printOrder(orders.get(+pr.closest('.ocard').dataset.id), pr.dataset.print);
+  const sb = e.target.closest('[data-shot]');
+  if (sb) return openShot(orders.get(+sb.closest('.ocard').dataset.id));
   const b = e.target.closest('[data-act]');
   if (!b) return;
   const o = orders.get(+b.closest('.ocard').dataset.id);
@@ -259,14 +291,16 @@ async function loadHistory() {
       <td data-l="Type">${typeName[o.type]}${o.table_no ? ' T' + esc(o.table_no) : ''}</td>
       <td class="items" data-l="Items">${o.items.map((l) => `${l.qty}× ${esc(l.name)}${l.variant ? ` (${esc(l.variant)})` : ''}`).join(', ')}</td>
       <td data-l="Total"><b>${money(o.total)}</b></td>
-      <td data-l="Payment">${{ online: 'Online', upi: 'UPI' }[o.payment_method] || 'Cash'} <span class="paid-badge ${o.payment_status === 'paid' ? '' : 'unpaid'}">${o.payment_status === 'paid' ? 'Paid' : 'Unpaid'}</span></td>
+      <td data-l="Payment">${{ online: 'Online', upi: 'UPI' }[o.payment_method] || 'Cash'} <span class="paid-badge ${o.payment_status === 'paid' ? '' : 'unpaid'}">${{ paid: 'Paid', rejected: 'Rejected' }[o.payment_status] || 'Unpaid'}</span></td>
       <td data-l="Status"><span class="st ${o.status}">${o.status.replace(/_/g, ' ')}</span></td>
-      <td data-l="Bill"><button class="pill-btn sm" data-bill="${o.id}">🖨️ Print</button></td></tr>`).join('') || '<tr><td colspan="9" class="muted">No orders in this period.</td></tr>'}</tbody>`;
+      <td data-l="Bill"><button class="pill-btn sm" data-bill="${o.id}">🖨️ Print</button>${o.pay_shot_id ? ` <button class="pill-btn sm" data-hshot="${o.id}">🧾 Screenshot</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="9" class="muted">No orders in this period.</td></tr>'}</tbody>`;
   historyById = new Map(list.map((o) => [o.id, o]));
 }
 $('#ordersTable').addEventListener('click', (e) => {
   const b = e.target.closest('[data-bill]');
   if (b) printOrder(historyById.get(+b.dataset.bill), 'bill');
+  const h = e.target.closest('[data-hshot]');
+  if (h) openShot(historyById.get(+h.dataset.hshot));
 });
 // chart tooltip (hover on desktop, tap on phones)
 {
@@ -492,6 +526,71 @@ $('#ipDelete').addEventListener('click', async () => {
   catch (err) { toast(err.message, 'error'); }
 });
 
+// ---------------- payment screenshot review ----------------
+let shotOrder = null;
+const FIELD_ROWS = [
+  ['merchant', 'Merchant', (x) => x.merchant, (e) => e.merchant],
+  ['upi', 'UPI ID', (x) => x.upi, (e) => e.upi],
+  ['amount', 'Amount', (x) => x.amount && '₹' + x.amount, (e) => '₹' + e.amount],
+  ['order', 'Order ID', (x) => x.orderId, (e) => e.orderId],
+  ['note', 'Payment note', (x) => x.note, (e) => `Down Town order ${e.orderId}`],
+  ['status', 'Status', (x) => x.status, () => 'Completed / Successful'],
+  ['duplicate', 'Transaction ID (UTR)', (x) => x.utr, () => 'Not used before'],
+  ['date', 'Payment date', (x) => x.date, () => 'Today'],
+];
+async function openShot(o) {
+  if (!o?.pay_shot_id) return;
+  shotOrder = o;
+  $('#spTitle').textContent = `#${o.code} payment`;
+  $('#spBody').innerHTML = '<p class="muted">Loading…</p>';
+  $('#spFoot').hidden = !(orders.has(o.id) && o.payment_status !== 'paid');
+  $('#spPaid').disabled = $('#spReject').disabled = false;
+  $('#shotPanel').showModal();
+  try {
+    const { shot } = await api(`/api/admin/shots/${o.pay_shot_id}`);
+    const r = shot.result || {}, x = r.extracted || {}, ex = r.expected || {};
+    const checkOk = Object.fromEntries((r.checks || []).map((c) => [c.key, c.ok]));
+    const warns = [...(r.warnings || [])];
+    const verdict = o.payment_status === 'paid' ? ['ok', '✓ Payment received', 'You confirmed this payment.']
+      : o.payment_status === 'rejected' ? ['bad', '✕ Payment rejected', 'This order was cancelled because the money was not found.']
+      : r.pass && !warns.length ? ['ok', '✓ All screenshot checks passed', 'Still check that the money arrived in your UPI app before tapping Payment received.']
+      : r.pass ? ['warn', '⚠ Checks passed, but look closely', 'Something about this image is unusual. Check your UPI app carefully.']
+      : ['bad', '✕ Screenshot did not pass', esc(r.message || '')];
+    $('#spBody').innerHTML = `
+      <img class="sp-img" src="${shot.image}" alt="Payment screenshot uploaded by the customer">
+      <div class="sp-verdict ${verdict[0]}">${verdict[1]}<small>${verdict[2]}</small></div>
+      ${warns.length ? `<ul class="sp-warn">${warns.map((w) => `<li>${esc(w)}</li>`).join('')}</ul>` : ''}
+      <ul class="sp-fields">
+        ${FIELD_ROWS.map(([k, label, got, want]) => {
+          const ok = checkOk[k];
+          return `<li class="${ok === undefined ? '' : ok ? 'ok' : 'bad'}"><b>${label}</b><i>${ok === undefined ? '' : ok ? '✓' : '✕'}</i>
+            <span>Should be</span><em>${esc(want(ex) ?? '')}</em><span>Screenshot shows</span><em>${esc(got(x) || '—')}</em></li>`;
+        }).join('')}
+      </ul>
+      <p class="sp-meta">${esc(o.name)} · ${esc(o.phone)}<br>Uploaded ${new Date(shot.created_at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })} · text clarity ${x.confidence ?? '?'}%</p>
+      <p class="sp-note">A screenshot can be faked. The only real proof is the money in your UPI app or bank account.</p>`;
+  } catch (err) { $('#spBody').innerHTML = `<p class="muted">${esc(err.message)}</p>`; }
+}
+$('#shotPanel').addEventListener('click', (e) => {
+  if (e.target === $('#shotPanel') || e.target.closest('[data-close]')) $('#shotPanel').close();
+  const img = e.target.closest('.sp-img');
+  if (img) img.classList.toggle('zoom');
+});
+async function decideShot(body, btn) {
+  const o = shotOrder;
+  $('#spPaid').disabled = $('#spReject').disabled = true;
+  try {
+    const { order } = await api(`/api/admin/orders/${o.id}`, { method: 'PATCH', body });
+    upsert(order); $('#shotPanel').close();
+    toast(body.paid ? `#${o.code} marked paid ✓` : `#${o.code} cancelled: payment not received`);
+  } catch (err) { toast(err.message, 'error'); $('#spPaid').disabled = $('#spReject').disabled = false; }
+}
+$('#spPaid').addEventListener('click', (e) => decideShot({ paid: true }, e.target));
+$('#spReject').addEventListener('click', (e) => {
+  if (confirm(`Reject the payment for #${shotOrder.code}?\n\nOnly do this if the ${money(shotOrder.total)} did not arrive in your UPI app. The order will be cancelled and the customer will be told the payment was not received.`))
+    decideShot({ payReject: true }, e.target);
+});
+
 // ---------------- settings ----------------
 function syncSettingsUI() {
   $('#openSwitch').checked = settings.is_open;
@@ -552,18 +651,25 @@ function syncPushUI(state) {
     default: 'Alerts are off on this device.',
     denied: 'Alerts are blocked. Allow notifications for this site in your browser settings, then reload.',
     unsupported: 'This browser cannot show alerts. On iPhone, add this page to the Home Screen first.',
-    error: 'Could not turn on alerts. Check your internet and try again.',
+    error: `Could not turn on alerts: ${pushError || 'unknown problem'}. Tap "Turn on" to try again.`,
   };
   $('#pushStatus').textContent = msg[state] || '';
   $('#pushBtn').hidden = ['on', 'unsupported', 'denied'].includes(state);
   $('#pushTest').hidden = state !== 'on';
-  $('#pushBanner').hidden = !(state === 'default' && pushSupported());
+  syncBanners();
   const ab = $('#alertBtn');
   ab.classList.toggle('off', state !== 'on');
   ab.innerHTML = state === 'on' ? '📲<span class="sm-hide"> Alerts on</span>' : '📵<span class="sm-hide"> Alerts off</span>';
 }
+let pushError = '';
+function pushFailed(err) { pushError = err?.message || String(err); syncPushUI('error'); toast(pushError, 'error'); }
 async function turnOnPush() {
-  try { syncPushUI(await enablePush('/api/admin/push', true)); } catch { syncPushUI('error'); }
+  try {
+    const st = await enablePush('/api/admin/push', true);
+    syncPushUI(st);
+    if (st === 'on') toast('Alerts are on for this device ✓');
+    if (st === 'denied') toast('Notifications are blocked for this site. Allow them in the browser settings.', 'error');
+  } catch (err) { pushFailed(err); }
 }
 $('#pushBtn').addEventListener('click', turnOnPush);
 $('#pushBanner').addEventListener('click', turnOnPush);
@@ -584,7 +690,8 @@ async function start() {
   syncSoundBtn(); syncPushUI(pushSupported() ? (Notification.permission === 'denied' ? 'denied' : 'default') : 'unsupported');
   $('#autoKot').checked = autoKot();
   if (!audio || audio.state !== 'running') $('#soundBanner').hidden = !soundOn;
-  enablePush('/api/admin/push', false).then(syncPushUI).catch(() => syncPushUI('error'));
+  syncBanners();
+  enablePush('/api/admin/push', false).then(syncPushUI).catch(pushFailed);
   await loadSettings().catch(() => {});
   connect();
   // keep the waiting times fresh, and re-ring while new orders are waiting
