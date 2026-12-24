@@ -105,7 +105,7 @@
         <div class="settings-grid">
           <div class="a-card">
             <h3>Shop</h3>
-            <label class="row-switch"><span><b>Accepting orders</b><small>Turn off when closed or too busy</small></span><span class="switch"><input type="checkbox" data-set="is_open"><span></span></span></label>
+            <label class="row-switch"><span><b>Accepting orders</b><small>Turn off to close for today or when too busy. Opening hours below apply when this is on.</small></span><span class="switch"><input type="checkbox" data-set="is_open"><span></span></span></label>
             <label class="row-switch"><span><b>Home delivery</b><small>Turn off if no rider is available</small></span><span class="switch"><input type="checkbox" data-set="delivery_enabled"><span></span></span></label>
             <div class="form-2">
               <label class="field"><span>Delivery fee (₹)</span><input type="number" min="0" inputmode="numeric" data-set="delivery_fee"></label>
@@ -115,6 +115,22 @@
             </div>
             <p class="muted small">Your menu prices already include GST, so keep GST at 0.</p>
             <button class="btn btn-primary" id="saveSettings">Save shop settings</button>
+          </div>
+          <div class="a-card" id="hoursCard">
+            <h3>Opening hours</h3>
+            <p class="shop-state" id="shopState"></p>
+            <label class="row-switch"><span><b>Use opening hours</b><small>The website takes orders only between these times (India time)</small></span><span class="switch"><input type="checkbox" data-set="hours_enabled"><span></span></span></label>
+            <div class="form-2">
+              <label class="field"><span>Opens at</span><input type="time" data-set="open_time" required></label>
+              <label class="field"><span>Closes at</span><input type="time" data-set="close_time" required></label>
+            </div>
+            <p class="muted small">If it closes after midnight, set the closing time like 01:00.</p>
+            <div class="field"><span>Closed on</span>
+              <div class="day-pick" id="closedDays">
+                <button type="button" data-day="0">Sun</button><button type="button" data-day="1">Mon</button><button type="button" data-day="2">Tue</button><button type="button" data-day="3">Wed</button><button type="button" data-day="4">Thu</button><button type="button" data-day="5">Fri</button><button type="button" data-day="6">Sat</button>
+              </div>
+            </div>
+            <button class="btn btn-primary" id="saveHours">Save opening hours</button>
           </div>
           <div class="a-card">
             <h3>Payments</h3>
@@ -133,8 +149,35 @@
             <h3>Alerts &amp; printing</h3>
             <p class="muted small">Turn on alerts on every phone or computer that should ring for new orders. Customers get their own updates when their order is accepted, ready and delivered.</p>
             <div class="push-row"><span id="pushStatus" class="muted small"></span><button class="btn btn-primary" id="pushBtn">Turn on alerts here</button><button class="btn btn-outline" id="pushTest">Send a test alert</button></div>
-            <label class="row-switch" style="margin-top:6px"><span><b>Print kitchen ticket when I accept an order</b><small>Best on a computer connected to the bill printer. Saved on this device only.</small></span><span class="switch"><input type="checkbox" id="autoKot"><span></span></span></label>
-            <p class="muted small" style="margin-top:10px">Each order has <b>🧾 Kitchen ticket</b> and <b>🖨️ Bill</b> buttons. Bills for older orders are in <b>Sales</b>. Set the printer paper to 80 mm.</p>
+            <div class="form-2">
+              <label class="field"><span>New order sound (this device)</span><select id="toneSel">
+                <option value="alarm">Loud alarm</option><option value="siren">Siren</option><option value="bell">Ringing bell</option><option value="chime">Soft chime</option>
+              </select></label>
+              <label class="field"><span>Volume</span><input type="range" id="toneVol" min="20" max="100" step="5"></label>
+            </div>
+            <button class="btn btn-outline" id="toneTest">🔊 Play the sound</button>
+            <p class="muted small" style="margin-top:10px">The sound plays while this page is open and repeats until the order is accepted. Phone pop-up alerts use the phone's own notification sound: on Android, long-press a Down Town alert → <b>Settings</b> → <b>Sound</b> to pick a louder one.</p>
+          </div>
+          <div class="a-card" id="printerCard">
+            <h3>Receipt printer</h3>
+            <p class="printer-state" id="printerState"></p>
+            <div class="form-2">
+              <label class="field"><span>Printer IP address</span><input data-set="printer_ip" data-pr inputmode="decimal" placeholder="192.168.1.50" autocomplete="off"></label>
+              <label class="field"><span>Port</span><input type="number" data-set="printer_port" data-pr min="1" max="65535" placeholder="9100"></label>
+              <label class="field"><span>Paper width</span><select data-set="printer_width" data-pr><option value="80">80 mm</option><option value="58">58 mm</option></select></label>
+              <label class="field"><span>Print kitchen ticket automatically</span><select data-set="printer_auto" data-pr><option value="off">No, only when I tap KOT</option><option value="new">When a new order arrives</option><option value="accept">When I accept an order</option></select></label>
+            </div>
+            <div class="qr-actions"><button class="btn btn-primary" id="savePrinter">Save printer</button><button class="btn btn-outline" id="testPrint">🖨 Print a test page</button></div>
+            <details class="howto"><summary>How to connect a Wi-Fi / LAN printer</summary>
+              <ol>
+                <li>Connect the printer to the shop Wi-Fi or router. Print its self-test page (hold the FEED button while switching it on) to see its <b>IP address</b>.</li>
+                <li>Enter the IP address above and save.</li>
+                <li>On a computer in the shop that stays on (same Wi-Fi), install <b>Node.js</b> from nodejs.org, <a href="/api/admin/print-agent.js" download>download the print helper</a>, open a terminal in that folder and run <code>node print-agent.mjs</code>. Enter the website address and admin password once.</li>
+                <li>Keep that window open. This card shows <b>Print helper connected</b> when it works. Then tap <b>Print a test page</b>.</li>
+              </ol>
+              <p class="muted small">The website runs on the internet, so it cannot reach a printer on your shop Wi-Fi directly; the print helper passes the tickets on. Without it, the KOT and Bill buttons print through this device's print dialog.</p>
+            </details>
+            <label class="row-switch" style="margin-top:10px"><span><b>No network printer: open the print dialog when I accept an order</b><small>For a printer connected to this computer. Saved on this device only.</small></span><span class="switch"><input type="checkbox" id="autoKot"><span></span></span></label>
           </div>
           <div class="a-card">
             <h3>Website QR code</h3>

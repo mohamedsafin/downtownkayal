@@ -22,7 +22,12 @@ async function api(path, opts = {}) {
 // ---------------- printing ----------------
 let store = null; // shop details for printed bills
 async function getStore() { store ??= (await fetch('/api/menu').then((r) => r.json())).store; return store; }
+let printerInfo = { online: false };
 async function printOrder(o, kind) {
+  if (printerInfo.online && settings.printer_ip) { // send to the network printer through the print helper
+    try { await api('/api/admin/print', { body: { kind, orderId: o.id } }); toast(`${kind === 'kot' ? 'Kitchen ticket' : 'Bill'} sent to the printer`); return; }
+    catch (err) { toast(err.message + ' Opening the print dialog instead.', 'error'); }
+  }
   const s = await getStore();
   printReceipt(kind === 'kot' ? kotHTML(o, s) : billHTML(o, s));
 }
@@ -56,18 +61,42 @@ function unlockAudio() {
   $('#soundBanner').hidden = true;
   syncBanners();
 }
+// New-order sounds, built with the Web Audio API (no sound files). A compressor keeps them loud without distortion.
+let tone = localStorage.getItem('dt_tone') || 'alarm';
+let toneVol = +(localStorage.getItem('dt_tone_vol') || 100) / 100;
+function beep(out, t, f, len, type = 'square', f2 = null) {
+  const o = audio.createOscillator(), g = audio.createGain();
+  o.type = type; o.frequency.setValueAtTime(f, t);
+  if (f2) o.frequency.linearRampToValueAtTime(f2, t + len);
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(1, t + 0.01);
+  g.gain.setValueAtTime(1, t + len - 0.03);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + len);
+  o.connect(g).connect(out); o.start(t); o.stop(t + len + 0.02);
+}
+function playTone(name = tone) {
+  if (!audio || audio.state !== 'running') return;
+  const t = audio.currentTime + 0.02;
+  const comp = audio.createDynamicsCompressor(), master = audio.createGain();
+  comp.threshold.value = -10; comp.ratio.value = 12;
+  master.gain.value = toneVol * (name === 'chime' ? 0.6 : 0.9);
+  master.connect(comp).connect(audio.destination);
+  if (name === 'alarm') { // fast two-tone beeping, like a kitchen alarm (about 2.5 s)
+    for (let i = 0; i < 10; i++) beep(master, t + i * 0.25, i % 2 ? 1760 : 1320, 0.18);
+  } else if (name === 'siren') { // rising and falling sweep
+    for (let i = 0; i < 3; i++) { beep(master, t + i * 0.9, 700, 0.45, 'sawtooth', 1500); beep(master, t + i * 0.9 + 0.45, 1500, 0.45, 'sawtooth', 700); }
+  } else if (name === 'bell') { // old phone ring: ring-ring, pause, ring-ring
+    for (const start of [0, 0.5, 1.4, 1.9]) for (let k = 0; k < 8; k++) {
+      beep(master, t + start + k * 0.05, 1280, 0.045, 'triangle'); beep(master, t + start + k * 0.05, 1700, 0.045, 'sine');
+    }
+  } else { // soft chime
+    [[880, 0], [1175, .16], [1568, .32]].forEach(([f, d]) => beep(master, t + d, f, 0.5, 'triangle'));
+  }
+}
 function chime() {
   if (!soundOn || !audio || audio.state !== 'running') return;
-  const t = audio.currentTime;
-  [[880, 0], [1175, .16], [1568, .32]].forEach(([f, d]) => {
-    const o = audio.createOscillator(), g = audio.createGain();
-    o.type = 'triangle'; o.frequency.value = f;
-    g.gain.setValueAtTime(0.0001, t + d);
-    g.gain.exponentialRampToValueAtTime(0.5, t + d + 0.02);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + d + 0.5);
-    o.connect(g).connect(audio.destination); o.start(t + d); o.stop(t + d + 0.55);
-  });
-  navigator.vibrate?.([250, 120, 250]);
+  playTone();
+  navigator.vibrate?.([400, 150, 400, 150, 400]);
 }
 function syncSoundBtn() {
   $('#soundBtn').classList.toggle('off', !soundOn);
@@ -94,7 +123,7 @@ const mins = (t) => Math.floor((Date.now() - t) / 60000);
 const ago = (t) => { const m = mins(t); return m < 1 ? 'just now' : m < 60 ? `${m} min` : m < 1440 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${Math.floor(m / 1440)}d+`; };
 const waitCls = (t) => { const m = mins(t); return m < 10 ? 'ok' : m < 20 ? 'warn' : 'late'; };
 const typeName = { delivery: '🛵 Delivery', takeaway: '🛍️ Takeaway', dinein: '🍽️ Dine-in' };
-const typeChip = (o) => ({ delivery: '🛵 Delivery', takeaway: '🛍️ Parcel', dinein: `🍽️ Table ${esc(o.table_no || '?')}` })[o.type];
+const typeChip = (o) => ({ delivery: '🛵 Delivery', takeaway: '🛍️ Parcel', dinein: `🍽️ Dine-in${o.table_no ? ` T${esc(o.table_no)}` : ''}` })[o.type];
 
 function payBox(o) {
   const paid = o.payment_status === 'paid';
@@ -222,7 +251,8 @@ $('#board').addEventListener('click', async (e) => {
   try {
     const { order } = await api(`/api/admin/orders/${o.id}`, { method: 'PATCH', body: act === 'paid' ? { paid: true } : { status: act } });
     upsert(order);
-    if (act === 'preparing' && autoKot()) printOrder(order, 'kot');
+    // browser print on accept, unless the network printer already prints tickets by itself
+    if (act === 'preparing' && autoKot() && !(printerInfo.online && settings.printer_auto !== 'off')) printOrder(order, 'kot');
     // on phones, stay on "New" while more orders wait there
     if (nextStage[act] && !(act === 'preparing' && [...orders.values()].some((x) => x.status === 'new'))) showStage(nextStage[act]);
     if (act === 'completed') toast(`#${o.code} done ✓`);
@@ -239,7 +269,8 @@ function connect() {
   es.onopen = () => { setConn(true); loadActive(); };
   es.onerror = () => setConn(false);
   es.addEventListener('order', (e) => upsert(JSON.parse(e.data)));
-  es.addEventListener('settings', (e) => { settings = JSON.parse(e.data); syncSettingsUI(); });
+  es.addEventListener('settings', (e) => { settings = JSON.parse(e.data); syncSettingsUI(); refreshShopState(); });
+  es.addEventListener('printer', (e) => { printerInfo = JSON.parse(e.data); syncPrinterUI(); });
 }
 
 async function loadActive() {
@@ -604,23 +635,50 @@ $('#spReject').addEventListener('click', (e) => {
 // ---------------- settings ----------------
 function syncSettingsUI() {
   $('#openSwitch').checked = settings.is_open;
-  $('#openLabel').textContent = settings.is_open ? 'Open' : 'Closed';
-  $('.shop-open').classList.toggle('closed', !settings.is_open);
+  syncShopState();
   $$('[data-set]').forEach((el) => {
     const v = settings[el.dataset.set];
     if (el.type === 'checkbox') el.checked = v; else if (document.activeElement !== el) el.value = v;
   });
+  $$('#closedDays button').forEach((b) => b.classList.toggle('on', (settings.closed_days || []).includes(+b.dataset.day)));
+}
+// Open / closed right now (switch + opening hours), shown in the header and in Settings
+let shopNow = null;
+function syncShopState() {
+  // the switch shows the shop's own choice; "After hours" = switched on, but outside opening hours
+  const open = shopNow ? shopNow.open : settings.is_open;
+  $('#openLabel').textContent = !settings.is_open ? 'Closed' : open ? 'Open' : 'After hours';
+  $('.shop-open').classList.toggle('closed', !settings.is_open);
+  $('.shop-open').classList.toggle('after', settings.is_open && !open);
+  $('.shop-open').title = shopNow ? `${shopNow.text}. Switch off to stop taking orders.` : 'Turn off to stop taking new orders';
+  if ($('#shopState') && shopNow) {
+    $('#shopState').textContent = `${shopNow.open ? '🟢' : '🔴'} Website now: ${shopNow.text}`;
+    $('#shopState').classList.toggle('closed', !shopNow.open);
+  }
+}
+async function refreshShopState() {
+  try { const r = await api('/api/admin/settings'); shopNow = r.status; printerInfo = r.printer; syncShopState(); syncPrinterUI(); } catch {}
+}
+function syncPrinterUI() {
+  const el = $('#printerState'); if (!el) return;
+  const p = printerInfo || {};
+  el.className = 'printer-state ' + (p.online && p.ok ? 'ok' : p.online ? 'warn' : 'off');
+  el.textContent = !settings.printer_ip ? 'No printer set up. Add its IP address below.'
+    : !p.online ? "⚪ Print helper not running. KOT and Bill use this device's print dialog."
+    : p.ok ? `🟢 Print helper connected${p.name ? ` on ${p.name}` : ''}. Printer ${settings.printer_ip} is ready.`
+    : `🟠 Print helper connected, but: ${p.error || 'the printer is not answering'}`;
+  $('#testPrint').disabled = !p.online;
 }
 async function loadSettings() {
   const r = await api('/api/admin/settings');
-  settings = r.settings; syncSettingsUI();
+  settings = r.settings; shopNow = r.status; printerInfo = r.printer; syncSettingsUI(); syncPrinterUI();
   $('#rzpStatus').innerHTML = r.razorpay
     ? '<span class="paid-badge">Razorpay on</span> Online card / UPI payments through Razorpay are also available.'
     : 'Razorpay is not connected, so it is hidden from customers.';
   renderTableLinks();
 }
 async function saveSettings(patch) {
-  try { ({ settings } = await api('/api/admin/settings', { method: 'PUT', body: patch })); syncSettingsUI(); toast('Settings saved'); }
+  try { ({ settings, status: shopNow } = await api('/api/admin/settings', { method: 'PUT', body: patch })); syncSettingsUI(); syncPrinterUI(); toast('Settings saved'); }
   catch (err) { toast(err.message, 'error'); }
 }
 $('#openSwitch').addEventListener('change', (e) => saveSettings({ is_open: e.target.checked }));
@@ -632,9 +690,32 @@ $('#saveUpi').addEventListener('click', () => {
 });
 $('#saveSettings').addEventListener('click', () => {
   const patch = {};
-  $$('input[type=number][data-set]').forEach((el) => (patch[el.dataset.set] = Math.max(0, +el.value || 0)));
+  $$('input[type=number][data-set]:not([data-pr])').forEach((el) => (patch[el.dataset.set] = Math.max(0, +el.value || 0)));
   saveSettings(patch);
 });
+$('#closedDays').addEventListener('click', (e) => { const b = e.target.closest('[data-day]'); if (b) b.classList.toggle('on'); });
+$('#saveHours').addEventListener('click', () => {
+  const open_time = $('[data-set=open_time]').value, close_time = $('[data-set=close_time]').value;
+  if (!open_time || !close_time) return toast('Enter both opening and closing times.', 'error');
+  if (open_time === close_time) return toast('Opening and closing times cannot be the same.', 'error');
+  saveSettings({ open_time, close_time, closed_days: $$('#closedDays button.on').map((b) => +b.dataset.day) });
+});
+$('#savePrinter').addEventListener('click', () => {
+  const patch = {};
+  $$('[data-pr]').forEach((el) => {
+    const k = el.dataset.set;
+    patch[k] = k === 'printer_port' ? (+el.value || 9100) : k === 'printer_width' ? +el.value : el.value.trim();
+  });
+  saveSettings(patch);
+});
+$('#testPrint').addEventListener('click', async () => {
+  try { await api('/api/admin/print', { body: { kind: 'test' } }); toast('Test page sent to the printer'); } catch (err) { toast(err.message, 'error'); }
+});
+$('#toneSel').value = tone; $('#toneVol').value = Math.round(toneVol * 100);
+$('#toneSel').addEventListener('change', (e) => { tone = e.target.value; localStorage.setItem('dt_tone', tone); unlockAudio(); playTone(); });
+$('#toneVol').addEventListener('change', (e) => { toneVol = +e.target.value / 100; localStorage.setItem('dt_tone_vol', e.target.value); unlockAudio(); playTone(); });
+$('#toneTest').addEventListener('click', () => { unlockAudio(); setTimeout(() => playTone(), 60); });
+
 function renderTableLinks() {
   $('#siteQr').src = '/api/admin/qr?path=/';
   $('#siteUrl').textContent = location.origin.replace(/^https?:\/\//, '');
@@ -704,7 +785,8 @@ async function start() {
     el.className = `o-time w-${waitCls(+el.dataset.t)}`;
     el.lastChild.textContent = ago(+el.dataset.t);
   }), 20_000);
-  ringTimer = setInterval(() => { if ([...orders.values()].some((o) => o.status === 'new')) chime(); }, 12_000);
+  ringTimer = setInterval(() => { if ([...orders.values()].some((o) => o.status === 'new')) chime(); }, 10_000);
+  setInterval(refreshShopState, 60_000); // opening hours change the state without any click
 }
 
 (async () => {

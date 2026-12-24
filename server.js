@@ -6,6 +6,7 @@ import QRCode from 'qrcode';
 import compression from 'compression';
 import { db, usingPostgres, getSettings, setSettings, getMenu, getItem, rowToOrder } from './db.js';
 import { vapidPublicKey, saveSubscription, orderChanged, orderEdited, sendTest } from './push.js';
+import { shopStatus, validTime } from './hours.js';
 import { saveShot, latestShot, shotCount, getShot, staleShots } from './payshot.js';
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -19,7 +20,6 @@ const STORE = {
   city: 'Kayalpattinam',
   phone: process.env.STORE_PHONE || '+919381818171',
   address: 'Souk, Customs Rd, Odakkarai, Kayalpattinam, Tamil Nadu 628204',
-  hours: 'Opens 5:30 PM',
   // as printed on the shop's bills
   gstin: process.env.STORE_GSTIN || '33ABSFM5090R1ZC',
   billAddress: process.env.STORE_BILL_ADDRESS || 'F1, Souk Complex, Diamond Beach, Kayalpatnam, Tamil Nadu 628204',
@@ -74,9 +74,14 @@ app.get('/img/u/:id', async (req, res) => {
 });
 
 // ---------- public API ----------
+// what customers may see of the settings (printer details stay private)
+const publicSettings = (s) => {
+  const { printer_ip, printer_port, printer_width, printer_auto, ...rest } = s;
+  return { ...rest, status: shopStatus(s) };
+};
 app.get('/api/menu', async (_req, res) => {
   const s = await getSettings();
-  res.json({ store: STORE, settings: s, payments: { byType: Object.fromEntries(['delivery', 'takeaway', 'dinein'].map((t) => [t, payMethods(s, t)])), demo: !RAZORPAY }, menu: await getMenu() });
+  res.json({ store: STORE, settings: publicSettings(s), payments: { byType: Object.fromEntries(['delivery', 'takeaway', 'dinein'].map((t) => [t, payMethods(s, t)])), demo: !RAZORPAY }, menu: await getMenu() });
 });
 
 const hits = new Map();
@@ -105,7 +110,6 @@ async function buildOrder(b, s, keep = null) {
   if (!name) return { error: 'Please enter your name.' };
   if (!/^[6-9]\d{9}$/.test(phone)) return { error: 'Please enter a valid 10-digit mobile number.' };
   if (type === 'delivery' && address.length < 10) return { error: 'Please enter your full delivery address.' };
-  if (type === 'dinein' && !table) return { error: 'Please enter your table number.' };
 
   if (!Array.isArray(b.items) || b.items.length === 0 || b.items.length > 60) return { error: 'Your cart is empty.' };
   const lines = [];
@@ -130,7 +134,7 @@ async function buildOrder(b, s, keep = null) {
   const payment_method = ['online', 'upi', 'cash'].includes(b.payment) ? b.payment : '';
   if (!payMethods(s, type).includes(payment_method)) return { error: 'Please choose an available payment option.' };
   return {
-    type, table_no: type === 'dinein' ? table : null, name, phone, address: type === 'delivery' ? address : null, notes: notes || null,
+    type, table_no: type === 'dinein' && table ? table : null, name, phone, address: type === 'delivery' ? address : null, notes: notes || null,
     items: JSON.stringify(lines), subtotal, gst, delivery_fee, total, payment_method,
     status: payment_method === 'cash' ? 'new' : 'pending_payment',
   };
@@ -138,7 +142,8 @@ async function buildOrder(b, s, keep = null) {
 
 app.post('/api/orders', rateLimit, async (req, res) => {
   const s = await getSettings();
-  if (!s.is_open) return fail(res, 400, 'Sorry, we are not taking orders right now.');
+  const st = shopStatus(s);
+  if (!st.open) return fail(res, 400, `Sorry, we are not taking orders right now (${st.text}).`);
   const f = await buildOrder(req.body || {}, s);
   if (f.error) return fail(res, 400, f.error);
   const now = Date.now();
@@ -607,7 +612,38 @@ app.get('/api/admin/qr', async (req, res) => {
   res.type('image/svg+xml').send(await QRCode.toString(url, { ...opts, type: 'svg' }));
 });
 
-app.get('/api/admin/settings', async (_req, res) => res.json({ settings: await getSettings(), razorpay: RAZORPAY }));
+app.get('/api/admin/settings', async (_req, res) => {
+  const s = await getSettings();
+  res.json({ settings: s, status: shopStatus(s), printer: printerState(), razorpay: RAZORPAY });
+});
+
+// ---------- network printer ----------
+// The website runs in the cloud and cannot reach a printer on the shop's Wi-Fi. A small helper
+// (print-agent.js) runs on a computer in the shop: it listens to this admin stream and prints.
+const printer = { seen: 0, ok: false, error: '', name: '' };
+const printerState = () => ({ online: Date.now() - printer.seen < 75_000, ok: printer.ok, error: printer.error, name: printer.name, seen: printer.seen || null });
+app.post('/api/admin/printer/hello', (req, res) => {
+  const was = printerState();
+  printer.seen = Date.now();
+  printer.ok = !!req.body?.ok;
+  printer.error = String(req.body?.error || '').slice(0, 200);
+  printer.name = String(req.body?.name || '').slice(0, 60);
+  const now = printerState();
+  if (was.online !== now.online || was.ok !== now.ok || was.error !== now.error) broadcast('printer', now);
+  res.json({ ok: true });
+});
+setInterval(() => { if (printer.seen && !printerState().online && printer.ok !== null) { printer.ok = null; broadcast('printer', printerState()); } }, 30_000);
+// the print helper, downloadable from the admin panel
+app.get('/api/admin/print-agent.js', (_req, res) => res.download(fileURLToPath(new URL('./print-agent.js', import.meta.url)), 'print-agent.mjs'));
+app.post('/api/admin/print', async (req, res) => {
+  if (!printerState().online) return fail(res, 409, 'The print helper is not running on the shop computer.');
+  const kind = ['kot', 'bill', 'test'].includes(req.body?.kind) ? req.body.kind : null;
+  if (!kind) return fail(res, 400, 'Bad print type');
+  const order = kind === 'test' ? null : await getOrderById(req.body?.orderId);
+  if (kind !== 'test' && !order) return fail(res, 404, 'Order not found');
+  broadcast('print', { kind, order, store: STORE });
+  res.json({ ok: true });
+});
 app.put('/api/admin/settings', async (req, res) => {
   const b = { ...(req.body || {}) };
   if ('upi_id' in b) {
@@ -616,10 +652,23 @@ app.put('/api/admin/settings', async (req, res) => {
   }
   if ('upi_name' in b) b.upi_name = String(b.upi_name || '').trim().slice(0, 50);
   if ('upi_merchant_name' in b) b.upi_merchant_name = String(b.upi_merchant_name || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+  for (const k of ['open_time', 'close_time'])
+    if (k in b && !validTime(b[k])) return fail(res, 400, 'Enter the time like 17:30.');
+  if ('closed_days' in b) {
+    if (!Array.isArray(b.closed_days) || !b.closed_days.every((d) => Number.isInteger(d) && d >= 0 && d <= 6)) return fail(res, 400, 'Bad closed days');
+    b.closed_days = [...new Set(b.closed_days)].sort().join(',');
+  }
+  if ('printer_ip' in b) {
+    b.printer_ip = String(b.printer_ip || '').trim();
+    if (b.printer_ip && !/^(\d{1,3}\.){3}\d{1,3}$|^[a-z0-9.-]{1,100}$/i.test(b.printer_ip)) return fail(res, 400, 'Enter the printer IP address like 192.168.1.50.');
+  }
+  if ('printer_port' in b && !(Number.isInteger(+b.printer_port) && +b.printer_port > 0 && +b.printer_port < 65536)) return fail(res, 400, 'Printer port must be a number like 9100.');
+  if ('printer_width' in b && ![58, 80].includes(+b.printer_width)) return fail(res, 400, 'Paper width is 58 or 80 mm.');
+  if ('printer_auto' in b && !['off', 'new', 'accept'].includes(b.printer_auto)) return fail(res, 400, 'Bad auto print choice');
   await setSettings(b);
   const s = await getSettings();
   broadcast('settings', s);
-  res.json({ settings: s });
+  res.json({ settings: s, status: shopStatus(s) });
 });
 
 // Anything that went wrong inside a route (for example the database being briefly unreachable)

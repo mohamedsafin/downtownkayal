@@ -86,6 +86,10 @@ function readFields(text, expect) {
   const upiRe = new RegExp(esc(local) + '\\s*[@©®&a(]?\\s*' + esc(handle) + '(?![a-z])', 'i');
   const upiLine = lines.find((l) => upiRe.test(l.toLowerCase().replace(/\s+/g, ''))) || null;
   const anyUpi = [...T.matchAll(/([a-z0-9._-]{3,})\s*@\s*([a-z]{2,})/gi)].map((m) => `${m[1]}@${m[2]}`.toLowerCase());
+  // Many apps hide most of the ID and show only its last 4 characters, e.g. XXXXXX6183 or ••••6183
+  const last4 = local.replace(/[^a-z0-9]/g, '').slice(-4);
+  const maskRe = last4.length === 4 ? new RegExp('(?:[x*•·●∙°.\\-_]\\s*){2,}' + esc(last4) + '(?![a-z0-9])', 'i') : null;
+  const maskedLine = (!upiLine && maskRe && lines.find((l) => maskRe.test(l))) || null;
 
   // amounts: a number alone on its line (the big amount) or with ₹ / Rs / INR in front
   const amounts = new Set();
@@ -117,7 +121,7 @@ function readFields(text, expect) {
   const date = dm ? new Date(`${dm[2]} ${dm[1]} ${dm[3]} 12:00 GMT+0530`) : null;
 
   return {
-    merchantLine, upiLine, anyUpi, amountVals, ids: [...ids], noteLine,
+    merchantLine, upiLine, maskedLine, last4, anyUpi, amountVals, ids: [...ids], noteLine,
     status: bad ? bad[1] : good ? good[1] : null, statusOk: !!good && !bad,
     utr: utr && utr.length === 12 ? utr : null, date: date && !isNaN(date) ? date : null,
   };
@@ -168,8 +172,11 @@ export async function verify(shotId) {
   const amountsAll = [...new Set([...a1, ...a2])];
   const amountHit = amountsAll.some((a) => Math.abs(a - expect.amount) < 0.001);
   const merchantHit = !!(f1.merchantLine || f2.merchantLine);
-  const upiHit = !!(f1.upiLine || f2.upiLine);
-  const otherUpis = [...new Set([...f1.anyUpi, ...f2.anyUpi])].filter((u) => u.replace(/[^a-z0-9]/g, '') !== expect.upi.replace(/[^a-z0-9]/g, ''));
+  const fullUpi = !!(f1.upiLine || f2.upiLine);
+  const maskedUpi = !fullUpi && !!(f1.maskedLine || f2.maskedLine);
+  const upiHit = fullUpi || maskedUpi;
+  const otherUpis = [...new Set([...f1.anyUpi, ...f2.anyUpi])].filter((u) => u.replace(/[^a-z0-9]/g, '') !== expect.upi.replace(/[^a-z0-9]/g, '')
+    && !(maskedUpi && u.split('@')[0].replace(/[^a-z0-9]/g, '').endsWith(f1.last4)));
   const statusBad = [f1.status, f2.status].find((s) => s && !['COMPLETED', 'SUCCESSFUL', 'SUCCESSFULLY', 'SUCCESS', 'PAID', 'PAYMENT DONE', 'SENT'].includes(s));
   const statusOk = (f1.statusOk || f2.statusOk) && !statusBad;
   const utr = f1.utr || f2.utr;
@@ -199,7 +206,7 @@ export async function verify(shotId) {
     { key: 'merchant', label: 'Merchant name', ok: merchantHit,
       detail: merchantHit ? expect.merchant : `"${expect.merchant}" not found` },
     { key: 'upi', label: 'UPI ID', ok: upiHit,
-      detail: upiHit ? expect.upi : otherUpis.length ? `Paid to ${otherUpis[0]}, not ${expect.upi}` : `${expect.upi} not found` },
+      detail: maskedUpi ? `Ends in ${f1.last4} (rest hidden by the app)` : upiHit ? expect.upi : otherUpis.length ? `Paid to ${otherUpis[0]}, not ${expect.upi}` : `${expect.upi} not found` },
     { key: 'amount', label: 'Payment amount', ok: amountHit,
       detail: amountHit ? `₹${expect.amount}` : amountsAll.length ? `Shows ₹${amountsAll[0]}, order total is ₹${expect.amount}` : `₹${expect.amount} not found` },
     { key: 'order', label: 'Order ID', ok: ids.includes(expect.code) && !otherIds.length,
@@ -223,7 +230,7 @@ export async function verify(shotId) {
     review: warnings.length > 0,
     extracted: {
       merchant: f1.merchantLine || f2.merchantLine,
-      upi: f1.upiLine || f2.upiLine || otherUpis[0] || null,
+      upi: f1.upiLine || f2.upiLine || f1.maskedLine || f2.maskedLine || otherUpis[0] || null,
       amount: amountsAll.length ? amountsAll.join(', ') : null,
       note: f1.noteLine || f2.noteLine,
       orderId: ids.join(', ') || null,

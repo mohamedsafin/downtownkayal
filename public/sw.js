@@ -5,6 +5,8 @@ self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
 self.addEventListener('push', (e) => {
   let d = {};
   try { d = e.data.json(); } catch { d = { body: e.data?.text() }; }
+  // tell open pages too (they can react, and it lets us check delivery end to end)
+  self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((cs) => cs.forEach((c) => c.postMessage({ type: 'push', title: d.title, tag: d.tag })));
   e.waitUntil(self.registration.showNotification(d.title || 'Down Town', {
     body: d.body || '',
     icon: '/img/icon-192.png',

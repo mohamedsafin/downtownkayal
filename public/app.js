@@ -1,7 +1,8 @@
 import { $, $$, esc, money, api, toast, rememberOrder, recentOrders, payOnline } from './common.js';
 
 const params = new URLSearchParams(location.search);
-const TABLE = (params.get('table') || '').replace(/[^\w-]/g, '').slice(0, 10);
+// old table QR codes (?table=3) just start a dine-in order; table numbers are no longer asked
+const FROM_TABLE = params.has('table');
 // ?edit=<order token>: change an order already placed (the cart is filled from it and saved back to it)
 const EDIT = (params.get('edit') || '').replace(/[^\w-]/g, '').slice(0, 40);
 
@@ -10,7 +11,7 @@ const state = {
   items: new Map(), // id -> item (with category)
   cart: EDIT ? {} : load('dt_cart', {}), // "id:variant" -> qty
   edit: null, // { token, code, phone } while editing a placed order
-  type: TABLE ? 'dinein' : load('dt_type', 'takeaway'),
+  type: FROM_TABLE ? 'dinein' : load('dt_type', 'takeaway'),
   payment: 'online',
   vegOnly: false, query: '',
 };
@@ -57,18 +58,16 @@ function bill() {
 // ---------------- render: header / modes ----------------
 function renderStatus() {
   const pill = $('#statusPill');
-  pill.textContent = state.settings.is_open ? 'Open now' : 'Closed · opens 5:30 PM';
-  pill.classList.toggle('closed', !state.settings.is_open);
+  const st = state.settings.status || { open: state.settings.is_open, text: state.settings.is_open ? 'Open now' : 'Closed' };
+  pill.textContent = st.text;
+  pill.classList.toggle('closed', !st.open);
+  $$('[data-hours]').forEach((el) => (el.textContent = st.hoursText || ''));
+  $$('[data-opens]').forEach((el) => (el.textContent = (st.hoursText || '').split(' – ')[0] || el.textContent));
   const recent = recentOrders().find((o) => Date.now() - o.at < 12 * 3600_000);
   $('#trackBtn').hidden = !recent;
   if (recent) $('#trackBtn').href = `/track?o=${recent.token}`;
   $('#callBtn').href = `tel:${state.store.phone}`;
 
-  if (TABLE) {
-    $('#modes').hidden = true;
-    $('#tableBanner').hidden = false;
-    $('#tableNum').textContent = 'T' + TABLE;
-  }
   $$('.mode').forEach((b) => {
     b.classList.toggle('active', b.dataset.type === state.type);
     b.disabled = b.dataset.type === 'delivery' && !state.settings.delivery_enabled;
@@ -77,7 +76,7 @@ function renderStatus() {
 }
 
 function setType(t) {
-  if (TABLE || (t === 'delivery' && !state.settings.delivery_enabled)) return;
+  if (t === 'delivery' && !state.settings.delivery_enabled) return;
   state.type = t;
   if (!state.edit) save('dt_type', t);
   renderStatus(); syncCheckoutFields(); renderCart();
@@ -257,7 +256,8 @@ function renderCart() {
     if (b.subtotal < s.min_delivery_order * 100) hint = `Add ${money(s.min_delivery_order * 100 - b.subtotal)} more for delivery (minimum ${money(s.min_delivery_order * 100)}).`;
     else if (b.delivery) hint = `Add ${money(s.free_delivery_above * 100 - b.subtotal)} more for free delivery.`;
   }
-  const blocked = (!s.is_open && !state.edit) || (state.type === 'delivery' && b.subtotal < s.min_delivery_order * 100);
+  const isOpen = s.status ? s.status.open : s.is_open;
+  const blocked = (!isOpen && !state.edit) || (state.type === 'delivery' && b.subtotal < s.min_delivery_order * 100);
   const foot = $('#cartFoot');
   foot.hidden = false;
   foot.innerHTML = `
@@ -269,7 +269,7 @@ function renderCart() {
     </div>
     <p class="bill-note">Items ${money(b.subtotal)}${state.type === 'delivery' ? ` + delivery ${b.delivery ? money(b.delivery) : 'free'}` : ''}${s.gst_percent ? ` + GST ${money(b.gst)}` : ''}</p>
     ${hint ? `<p class="hint">${hint}</p>` : ''}
-    ${!s.is_open && !state.edit ? `<p class="hint">We're closed right now. Ordering opens at 5:30 PM.</p>` : ''}
+    ${!isOpen && !state.edit ? `<p class="hint">We're not taking orders right now. ${esc(s.status?.text || '')}${s.status?.hoursText ? ` (hours ${esc(s.status.hoursText)})` : ''}.</p>` : ''}
     ${state.edit && state.edit.total !== b.total ? `<p class="hint">Was ${money(state.edit.total)}. ${state.payment === 'upi' ? 'Pay the new total and upload that screenshot.' : ''}</p>` : ''}
     <button class="btn btn-primary btn-block place-btn" id="placeBtn" ${blocked ? 'disabled' : ''}>
       <span>${state.edit ? `Save changes to ${esc(state.edit.code)}` : state.payment === 'cash' ? 'Place order' : 'Continue to payment'}</span><span>${money(b.total)} →</span>
@@ -294,17 +294,16 @@ function buildCheckout() {
   const cashLabel = { delivery: 'Cash on delivery', takeaway: 'Pay at counter', dinein: 'Pay at counter' };
   $('#cartScroll').innerHTML = `
     <div id="lines"></div>
-    ${TABLE ? '' : `<div class="block-title">How do you want it?</div>
+    <div class="block-title">How do you want it?</div>
     <div class="seg" id="seg">
       <button data-type="delivery" ${state.settings.delivery_enabled ? '' : 'disabled'}>🛵 Delivery</button>
       <button data-type="takeaway">🛍️ Takeaway</button>
       <button data-type="dinein">🍽️ Dine-in</button>
-    </div>`}
+    </div>
     <div class="block-title">Your details</div>
     <label class="field"><span>Name</span><input id="fName" autocomplete="name" autocapitalize="words" enterkeyhint="next" maxlength="60" value="${esc(customer.name)}"></label>
     <label class="field"><span>Mobile number</span><div class="phone-wrap"><b>+91</b><input id="fPhone" type="tel" inputmode="numeric" enterkeyhint="next" autocomplete="tel-national" maxlength="10" value="${esc(customer.phone)}" placeholder="${state.edit ? `Leave empty to keep ${esc(state.edit.phone || 'the same number')}` : '10-digit number'}"></div></label>
     <label class="field" data-for="delivery"><span>Delivery address</span><textarea id="fAddress" rows="2" maxlength="300" placeholder="House / street / landmark, Kayalpattinam">${esc(customer.address)}</textarea></label>
-    <label class="field" data-for="dinein"><span>Table number</span><input id="fTable" inputmode="numeric" maxlength="10" value="${esc(TABLE || customer.table || '')}" ${TABLE ? 'readonly' : ''} placeholder="Number on your table"></label>
     <label class="field"><span>Cooking notes (optional)</span><input id="fNotes" maxlength="300" value="${esc(customer.notes || '')}" placeholder="Less spicy, extra sauce…"></label>
     <div class="block-title">Payment</div>
     <div class="pay-opts" id="payOpts"></div>`;
@@ -332,13 +331,12 @@ async function placeOrder() {
   const v = (id) => $(id)?.value.trim() || '';
   const body = {
     type: state.type, payment: state.payment,
-    name: v('#fName'), phone: v('#fPhone'), address: v('#fAddress'), table: v('#fTable'), notes: v('#fNotes'),
+    name: v('#fName'), phone: v('#fPhone'), address: v('#fAddress'), notes: v('#fNotes'),
     items: Object.entries(state.cart).map(([k, qty]) => { const [id, vi] = k.split(':').map(Number); return { id, v: vi, qty }; }),
   };
   if (!body.name) return focusErr('#fName', 'Please enter your name');
   if (!(state.edit && !body.phone) && !/^[6-9]\d{9}$/.test(body.phone)) return focusErr('#fPhone', 'Enter a valid 10-digit mobile number');
   if (state.type === 'delivery' && body.address.length < 10) return focusErr('#fAddress', 'Please enter your full address');
-  if (state.type === 'dinein' && !body.table) return focusErr('#fTable', 'Please enter your table number');
   save('dt_customer', { name: body.name, phone: body.phone || customer.phone, address: body.address || customer.address });
 
   const btn = $('#placeBtn');
@@ -420,7 +418,7 @@ async function startEdit() {
   state.edit = { token: EDIT, code: o.code, total: o.total, type: o.type, phone: o.phone };
   state.type = o.type; state.payment = o.payment_method;
   Object.assign(customer, {
-    name: o.name, address: o.address || customer.address, notes: o.notes || '', table: o.table_no || '',
+    name: o.name, address: o.address || customer.address, notes: o.notes || '',
     phone: customer.phone && customer.phone.endsWith(last4) ? customer.phone : '',
   });
   $('#editBanner').hidden = false;

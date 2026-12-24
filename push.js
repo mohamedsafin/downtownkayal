@@ -3,9 +3,19 @@
 import webpush from 'web-push';
 import { db, usingPostgres, getSetting, putSettingRaw } from './db.js';
 
+// One row per device AND purpose: the same phone can get shop alerts (role 'admin', token '') and updates
+// for each of its own orders (role 'order', token = order token) without one replacing the other.
+await db.exec(`CREATE TABLE IF NOT EXISTS push_targets (
+  endpoint TEXT NOT NULL, role TEXT NOT NULL, token TEXT NOT NULL DEFAULT '', sub TEXT NOT NULL,
+  created_at ${usingPostgres ? 'BIGINT' : 'INTEGER'} NOT NULL, PRIMARY KEY (endpoint, role, token)
+)`);
+// carry over devices saved by the older one-row-per-device table
 await db.exec(`CREATE TABLE IF NOT EXISTS push_subs (
   endpoint TEXT PRIMARY KEY, sub TEXT NOT NULL, role TEXT NOT NULL, token TEXT, created_at ${usingPostgres ? 'BIGINT' : 'INTEGER'} NOT NULL
 )`);
+await db.run(`INSERT INTO push_targets (endpoint, role, token, sub, created_at)
+  SELECT endpoint, role, COALESCE(token, ''), sub, created_at FROM push_subs WHERE true ON CONFLICT DO NOTHING`);
+await db.run('DELETE FROM push_subs');
 
 // VAPID keys identify this server to the browsers' push services. Set them in the environment to keep
 // subscriptions working across restarts; otherwise a pair is generated once and kept in the database.
@@ -28,10 +38,13 @@ export async function saveSubscription(sub, role, token = null) {
   const ok = sub && typeof sub.endpoint === 'string' && /^https:\/\//.test(sub.endpoint) && sub.endpoint.length < 1000
     && typeof sub.keys?.p256dh === 'string' && typeof sub.keys?.auth === 'string';
   if (!ok) return 'Invalid subscription';
-  if (role === 'order' && (await db.get('SELECT COUNT(*) AS n FROM push_subs WHERE token = ?', token)).n >= 5) return null;
-  await db.run(`INSERT INTO push_subs (endpoint, sub, role, token, created_at) VALUES (?, ?, ?, ?, ?)
-    ON CONFLICT (endpoint) DO UPDATE SET sub = excluded.sub, role = excluded.role, token = excluded.token`,
-    sub.endpoint, JSON.stringify({ endpoint: sub.endpoint, keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth } }), role, token, Date.now());
+  token = token || '';
+  if (role === 'order' && Number((await db.get(`SELECT COUNT(*) AS n FROM push_targets WHERE role = 'order' AND token = ?`, token)).n) >= 5) return null;
+  const json = JSON.stringify({ endpoint: sub.endpoint, keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth } });
+  await db.run(`INSERT INTO push_targets (endpoint, role, token, sub, created_at) VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT (endpoint, role, token) DO UPDATE SET sub = excluded.sub`, sub.endpoint, role, token, json, Date.now());
+  // the browser's keys may have changed: keep its other rows working too
+  await db.run('UPDATE push_targets SET sub = ? WHERE endpoint = ?', json, sub.endpoint);
   return null;
 }
 
@@ -42,7 +55,7 @@ async function send(rows, payload) {
       await webpush.sendNotification(JSON.parse(r.sub), body, { TTL: 1800, urgency: 'high' });
     } catch (e) {
       // 404/410: the phone unsubscribed or the browser data was cleared
-      if (e.statusCode === 404 || e.statusCode === 410) await db.run('DELETE FROM push_subs WHERE endpoint = ?', r.endpoint);
+      if (e.statusCode === 404 || e.statusCode === 410) await db.run('DELETE FROM push_targets WHERE endpoint = ?', r.endpoint);
       else console.warn('push failed:', e.statusCode || e.message);
     }
   }));
@@ -79,14 +92,14 @@ export async function orderChanged(o) {
 
   if (o.status === 'new' && before?.status !== 'new') {
     const items = o.items.map((l) => `${l.qty}× ${l.name}`).join(', ');
-    send(await db.all(`SELECT * FROM push_subs WHERE role = 'admin'`), {
+    send(await db.all(`SELECT * FROM push_targets WHERE role = 'admin'`), {
       title: `New order #${o.code} · ${money(o.total)}`,
       body: `${typeName[o.type]}${o.table_no ? ` · Table ${o.table_no}` : ''} · ${o.name}\n${items}`,
       tag: `order-${o.code}`, url: '/admin/', sticky: true,
     });
   }
 
-  const subs = await db.all(`SELECT * FROM push_subs WHERE role = 'order' AND token = ?`, o.token);
+  const subs = await db.all(`SELECT * FROM push_targets WHERE role = 'order' AND token = ?`, o.token);
   if (!subs.length) return;
   let msg = before?.status !== o.status ? customerMessage(o, before?.status) : null;
   if (!msg && paid && before && !before.paid && o.payment_method !== 'cash') msg = ['Payment received ✓', `We've received your ${money(o.total)} payment.`];
@@ -96,7 +109,7 @@ export async function orderChanged(o) {
 // The customer changed an order the shop can already see
 export async function orderEdited(o) {
   const items = o.items.map((l) => `${l.qty}× ${l.name}`).join(', ');
-  await send(await db.all(`SELECT * FROM push_subs WHERE role = 'admin'`), {
+  await send(await db.all(`SELECT * FROM push_targets WHERE role = 'admin'`), {
     title: `Order #${o.code} changed · ${money(o.total)}`,
     body: `${o.name} changed their order. Now: ${items}`,
     tag: `order-${o.code}`, url: '/admin/', sticky: true,
@@ -104,7 +117,7 @@ export async function orderEdited(o) {
 }
 
 export async function sendTest() {
-  const rows = await db.all(`SELECT * FROM push_subs WHERE role = 'admin'`);
+  const rows = await db.all(`SELECT * FROM push_targets WHERE role = 'admin'`);
   await send(rows, { title: 'Down Town alerts are working ✓', body: 'New orders will show up here like this.', tag: 'test', url: '/admin/' });
   return rows.length;
 }

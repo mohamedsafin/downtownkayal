@@ -376,3 +376,22 @@ body.admin { background: #f6f1ed; }
 .ios-note { margin: 4px 0 0; font-size: 12.5px; }
 .ios-share { display: inline-block; width: 14px; height: 16px; vertical-align: -2px; border: 2px solid currentColor; border-top: 0; border-radius: 0 0 3px 3px; position: relative; margin: 0 2px; }
 .ios-share::before { content: ''; position: absolute; left: 50%; top: -6px; width: 2px; height: 12px; background: currentColor; transform: translateX(-50%); }
+
+/* ---------- opening hours, printer ---------- */
+.shop-state, .printer-state { margin: 4px 0 10px; padding: 10px 12px; border-radius: 12px; font-weight: 700; font-size: 14px; background: #e6f5ec; color: #17633a; }
+.shop-state.closed { background: #fde8e8; color: #a3161b; }
+.printer-state.warn { background: #fff4dc; color: #7a5200; }
+.printer-state.off { background: var(--bg); color: var(--ink-2); }
+.day-pick { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.day-pick button { min-width: 52px; min-height: 44px; border-radius: 12px; border: 1.5px solid var(--line); background: #fff; font-weight: 800; font-size: 14px; color: var(--ink); }
+.day-pick button.on { background: #a3161b; border-color: #a3161b; color: #fff; text-decoration: line-through; }
+.field input[type=time] { font-size: 18px; font-weight: 700; }
+.field input[type=range] { padding: 0; min-height: 48px; accent-color: var(--red); }
+.howto { margin-top: 12px; border: 1px solid var(--line); border-radius: 14px; padding: 10px 14px; background: var(--bg); }
+.howto summary { cursor: pointer; font-weight: 800; font-size: 14.5px; min-height: 28px; }
+.howto ol { margin: 10px 0 6px; padding-left: 20px; font-size: 14px; line-height: 1.5; }
+.howto li + li { margin-top: 6px; }
+.howto code { background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 1px 6px; font-size: 13px; }
+.shop-open.after { background: #fff4dc; }
+.shop-open.after .knob { background: #c98a00; }
+.shop-open.after em { color: #7a5200; }

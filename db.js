@@ -155,6 +155,14 @@ export async function getSettings() {
     upi_name: (s.upi_name || '').trim() || 'Down Town',
     cod_enabled: s.cod_enabled === '1',
     upi_merchant_name: (s.upi_merchant_name || '').trim() || 'MMA FOODS',
+    hours_enabled: s.hours_enabled === '1',
+    open_time: s.open_time || '17:30',
+    close_time: s.close_time || '23:30',
+    closed_days: String(s.closed_days || '').split(',').filter((x) => /^[0-6]$/.test(x)).map(Number),
+    printer_ip: s.printer_ip || '',
+    printer_port: Number(s.printer_port) || 9100,
+    printer_width: Number(s.printer_width) === 58 ? 58 : 80,
+    printer_auto: ['new', 'accept'].includes(s.printer_auto) ? s.printer_auto : 'off',
   };
 }
 

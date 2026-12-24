@@ -129,6 +129,16 @@ export const defaultSettings = {
   cod_enabled: '1',
   // name the bank shows after a UPI payment (checked on payment screenshots)
   upi_merchant_name: 'MMA FOODS',
+  // opening hours (India time); the website takes orders only inside them
+  hours_enabled: '0', // off until the shop sets its real hours in the admin panel
+  open_time: '17:30',
+  close_time: '23:30',
+  closed_days: '', // e.g. "5" = closed on Fridays (0 = Sunday)
+  // network receipt printer, used by the print helper on a shop computer
+  printer_ip: '',
+  printer_port: '9100',
+  printer_width: '80',
+  printer_auto: 'off', // off | new (when the order arrives) | accept (when you accept it)
 };
 
 // Short descriptions shown on the menu and in the item detail view.
