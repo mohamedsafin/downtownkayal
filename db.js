@@ -105,6 +105,8 @@ await addColumn('items', 'description', 'TEXT');
 await addColumn('orders', 'pay_shot_id', 'INTEGER');
 await addColumn('orders', 'pay_check', 'TEXT');
 await addColumn('orders', 'edits', 'INTEGER');
+// items that never add a delivery charge (e.g. a ₹1 test item)
+await addColumn('items', 'no_delivery_fee', 'INTEGER');
 
 const putSetting = 'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value';
 
@@ -154,6 +156,8 @@ export async function getSettings() {
     upi_id: (s.upi_id || '').trim(),
     upi_name: (s.upi_name || '').trim() || 'Down Town',
     cod_enabled: s.cod_enabled === '1',
+    cod_takeaway: s.cod_takeaway === '1',
+    cod_dinein: s.cod_dinein === '1',
     upi_merchant_name: (s.upi_merchant_name || '').trim() || 'MMA FOODS',
     hours_enabled: s.hours_enabled === '1',
     open_time: s.open_time || '17:30',
@@ -173,7 +177,7 @@ export async function setSettings(patch) {
   }
 }
 
-const rowToItem = (r) => ({ ...r, veg: !!r.veg, available: !!r.available, variants: JSON.parse(r.variants) });
+const rowToItem = (r) => ({ ...r, veg: !!r.veg, available: !!r.available, no_delivery_fee: !!r.no_delivery_fee, variants: JSON.parse(r.variants) });
 
 export async function getMenu() {
   const cats = await db.all('SELECT * FROM categories ORDER BY sort');

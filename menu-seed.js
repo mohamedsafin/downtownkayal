@@ -126,7 +126,9 @@ export const defaultSettings = {
   gst_percent: '0',
   upi_id: '7933046183@indianbk',
   upi_name: 'Down Town Kayalpattinam',
-  cod_enabled: '1',
+  cod_enabled: '1', // cash on delivery
+  cod_takeaway: '0', // pay at counter for takeaway
+  cod_dinein: '0', // pay at counter for dine-in
   // name the bank shows after a UPI payment (checked on payment screenshots)
   upi_merchant_name: 'MMA FOODS',
   // opening hours (India time); the website takes orders only inside them

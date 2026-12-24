@@ -142,7 +142,10 @@
             </div>
             <p class="muted small">The merchant name must match what GPay shows after paying your UPI ID (for example MMA FOODS). Screenshots with a different name are not accepted.</p>
             <button class="btn btn-primary" id="saveUpi">Save UPI details</button>
-            <label class="row-switch" style="margin-top:10px"><span><b>Allow cash on delivery</b><small>Delivery orders only. Takeaway and dine-in always pay by UPI first.</small></span><span class="switch"><input type="checkbox" data-set="cod_enabled"><span></span></span></label>
+            <p class="muted small" style="margin:14px 0 2px"><b>Cash payment</b> — when off, customers must pay by UPI before cooking starts.</p>
+            <label class="row-switch"><span><b>Cash on delivery</b><small>Delivery orders: pay the delivery person</small></span><span class="switch"><input type="checkbox" data-set="cod_enabled"><span></span></span></label>
+            <label class="row-switch"><span><b>Cash for takeaway</b><small>Takeaway orders: pay at the counter</small></span><span class="switch"><input type="checkbox" data-set="cod_takeaway"><span></span></span></label>
+            <label class="row-switch"><span><b>Cash for dine-in</b><small>Dine-in orders: pay at the counter</small></span><span class="switch"><input type="checkbox" data-set="cod_dinein"><span></span></span></label>
             <p class="muted small" id="rzpStatus" style="margin-top:12px"></p>
           </div>
           <div class="a-card">
@@ -229,6 +232,7 @@
         </div>
         <label class="field"><span>Badge <em>(optional)</em></span><input id="ipTag" maxlength="20" placeholder="e.g. New, Bestseller, Spicy"></label>
         <label class="row-switch"><span><b>In stock</b><small>Switch off when it runs out today</small></span><span class="switch"><input type="checkbox" id="ipAvail" checked><span></span></span></label>
+        <label class="row-switch"><span><b>No delivery fee</b><small>An order of only such items has no delivery charge or minimum (e.g. a ₹1 test item)</small></span><span class="switch"><input type="checkbox" id="ipNoFee"><span></span></span></label>
       </div>
       <div class="ip-foot">
         <button type="button" class="del-link" id="ipDelete">Delete item</button>

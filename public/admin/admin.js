@@ -511,6 +511,7 @@ function openEditor(item) {
   $('#ipDesc').value = item?.description || '';
   $('#ipTag').value = item?.tag || '';
   $('#ipAvail').checked = item ? item.available : true;
+  $('#ipNoFee').checked = !!item?.no_delivery_fee;
   setVeg(item ? item.veg : true);
   $('#ipSizes').innerHTML = (item?.variants || [{ label: '', price: '' }]).map((v) => sizeRow(v.label, v.price)).join('');
   syncSizes();
@@ -546,7 +547,7 @@ $('#itemForm').addEventListener('submit', async (e) => {
   if (rows.length > 1 && variants.some((v) => !v.label)) return toast('Please name each size (e.g. 2 pcs, 5 pcs)', 'error');
   const body = {
     category_id: $('#ipCat').value, name: $('#ipName').value, description: $('#ipDesc').value, tag: $('#ipTag').value,
-    veg: $('#ipVeg .on')?.dataset.veg === '1', image: ipImage, variants, available: $('#ipAvail').checked,
+    veg: $('#ipVeg .on')?.dataset.veg === '1', image: ipImage, variants, available: $('#ipAvail').checked, no_delivery_fee: $('#ipNoFee').checked,
   };
   const btn = $('#ipSave'); btn.disabled = true;
   try {

@@ -113,6 +113,7 @@ async function buildOrder(b, s, keep = null) {
 
   if (!Array.isArray(b.items) || b.items.length === 0 || b.items.length > 60) return { error: 'Your cart is empty.' };
   const lines = [];
+  let feeFree = true;
   for (const it of b.items) {
     const item = await getItem(Number(it.id));
     const v = item?.variants[Number(it.v) || 0];
@@ -123,11 +124,13 @@ async function buildOrder(b, s, keep = null) {
     if (!item.available && !had) return { error: `${item.name} is sold out right now.` };
     if (!(qty >= 1 && qty <= 30)) return { error: 'Invalid quantity.' };
     lines.push({ id: item.id, name: item.name, variant: v.label, veg: item.veg, price: v.price * 100, qty });
+    if (!item.no_delivery_fee) feeFree = false;
   }
   const subtotal = lines.reduce((a, l) => a + l.price * l.qty, 0);
-  if (type === 'delivery' && subtotal < s.min_delivery_order * 100)
+  // a cart made only of "no delivery fee" items skips the delivery charge and the minimum order
+  if (type === 'delivery' && !feeFree && subtotal < s.min_delivery_order * 100)
     return { error: `Minimum order for delivery is ₹${s.min_delivery_order}.` };
-  const delivery_fee = type === 'delivery' && subtotal < s.free_delivery_above * 100 ? s.delivery_fee * 100 : 0;
+  const delivery_fee = type === 'delivery' && !feeFree && subtotal < s.free_delivery_above * 100 ? s.delivery_fee * 100 : 0;
   const gst = Math.round((subtotal * s.gst_percent) / 100);
   const total = subtotal + gst + delivery_fee;
 
@@ -198,12 +201,13 @@ app.get('/order.webmanifest', (req, res) => {
 });
 
 // Payment options for an order type. With a UPI ID set: UPI for everyone (+ Razorpay only if real keys exist);
-// cash only for delivery (cash on delivery), and only while the shop allows it. Takeaway and dine-in pay first.
+// cash for each order type only while the shop allows it (cash on delivery / pay at counter).
 function payMethods(s, type) {
   const m = [];
   if (s.upi_id) m.push('upi');
   if (RAZORPAY || !s.upi_id) m.push('online');
-  if (!s.upi_id || (type === 'delivery' && s.cod_enabled)) m.push('cash');
+  const cash = { delivery: s.cod_enabled, takeaway: s.cod_takeaway, dinein: s.cod_dinein }[type];
+  if (!s.upi_id || cash) m.push('cash');
   return m;
 }
 
@@ -370,7 +374,7 @@ app.post('/api/orders/:token/demo-pay', async (req, res) => {
 app.post('/api/orders/:token/pay-cash', async (req, res) => {
   const o = await getOrderByToken(req.params.token);
   if (!o || o.status !== 'pending_payment') return fail(res, 400, 'Not possible for this order');
-  if (!payMethods(await getSettings(), o.type).includes('cash')) return fail(res, 400, 'Cash is only accepted on delivery orders. Please pay by UPI.');
+  if (!payMethods(await getSettings(), o.type).includes('cash')) return fail(res, 400, 'Cash is not accepted for this order. Please pay by UPI.');
   const now = Date.now();
   await db.run(`UPDATE orders SET payment_method = 'cash', status = 'new', created_at = ?, updated_at = ? WHERE id = ?`, now, now, o.id);
   broadcast('order', await getOrderById(o.id));
@@ -525,10 +529,11 @@ app.patch('/api/admin/items/:id', async (req, res) => {
   const image = b.image !== undefined ? (clean(b.image, 500) || null) : item.image;
   const tag = b.tag !== undefined ? (clean(b.tag, 20) || null) : item.tag;
   const description = b.description !== undefined ? (clean(b.description, 240) || null) : item.description;
+  const noFee = b.no_delivery_fee !== undefined ? !!b.no_delivery_fee : item.no_delivery_fee;
   const cat = b.category_id !== undefined ? (await db.get('SELECT id FROM categories WHERE id = ?', String(b.category_id)))?.id : item.category_id;
   if (!cat) return fail(res, 400, 'Unknown category');
-  await db.run('UPDATE items SET name=?, variants=?, available=?, veg=?, image=?, tag=?, description=?, category_id=? WHERE id=?',
-    name, JSON.stringify(variants), available ? 1 : 0, veg ? 1 : 0, image, tag, description, cat, item.id);
+  await db.run('UPDATE items SET name=?, variants=?, available=?, veg=?, image=?, tag=?, description=?, category_id=?, no_delivery_fee=? WHERE id=?',
+    name, JSON.stringify(variants), available ? 1 : 0, veg ? 1 : 0, image, tag, description, cat, noFee ? 1 : 0, item.id);
   if (image !== item.image) await prunePhotos();
   broadcast('menu', {});
   res.json({ item: await getItem(item.id) });
@@ -551,8 +556,8 @@ app.post('/api/admin/items', async (req, res) => {
   const variants = parseVariants(b.variants);
   const cat = await db.get('SELECT id FROM categories WHERE id = ?', String(b.category_id));
   if (!name || !variants || !cat) return fail(res, 400, 'Name, category and price are required');
-  const id = await db.insert('INSERT INTO items (category_id, name, veg, variants, tag, description, image, sort) VALUES (?,?,?,?,?,?,?, (SELECT COALESCE(MAX(sort),0)+1 FROM items))',
-    cat.id, name, b.veg ? 1 : 0, JSON.stringify(variants), clean(b.tag, 20) || null, clean(b.description, 240) || null, clean(b.image, 500) || null);
+  const id = await db.insert('INSERT INTO items (category_id, name, veg, variants, tag, description, image, no_delivery_fee, sort) VALUES (?,?,?,?,?,?,?,?, (SELECT COALESCE(MAX(sort),0)+1 FROM items))',
+    cat.id, name, b.veg ? 1 : 0, JSON.stringify(variants), clean(b.tag, 20) || null, clean(b.description, 240) || null, clean(b.image, 500) || null, b.no_delivery_fee ? 1 : 0);
   broadcast('menu', {});
   res.json({ item: await getItem(id) });
 });

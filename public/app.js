@@ -50,9 +50,10 @@ function setQty(key, qty) {
 function bill() {
   const s = state.settings;
   const subtotal = lines().reduce((a, l) => a + l.unit * l.qty, 0);
-  const delivery = state.type === 'delivery' && subtotal < s.free_delivery_above * 100 ? s.delivery_fee * 100 : 0;
+  const feeFree = lines().length > 0 && lines().every((l) => l.item.no_delivery_fee);
+  const delivery = state.type === 'delivery' && !feeFree && subtotal < s.free_delivery_above * 100 ? s.delivery_fee * 100 : 0;
   const gst = Math.round((subtotal * s.gst_percent) / 100);
-  return { subtotal, delivery, gst, total: subtotal + delivery + gst };
+  return { subtotal, delivery, gst, total: subtotal + delivery + gst, feeFree };
 }
 
 // ---------------- render: header / modes ----------------
@@ -253,11 +254,11 @@ function renderCart() {
   const s = state.settings;
   let hint = '';
   if (state.type === 'delivery') {
-    if (b.subtotal < s.min_delivery_order * 100) hint = `Add ${money(s.min_delivery_order * 100 - b.subtotal)} more for delivery (minimum ${money(s.min_delivery_order * 100)}).`;
+    if (!b.feeFree && b.subtotal < s.min_delivery_order * 100) hint = `Add ${money(s.min_delivery_order * 100 - b.subtotal)} more for delivery (minimum ${money(s.min_delivery_order * 100)}).`;
     else if (b.delivery) hint = `Add ${money(s.free_delivery_above * 100 - b.subtotal)} more for free delivery.`;
   }
   const isOpen = s.status ? s.status.open : s.is_open;
-  const blocked = (!isOpen && !state.edit) || (state.type === 'delivery' && b.subtotal < s.min_delivery_order * 100);
+  const blocked = (!isOpen && !state.edit) || (state.type === 'delivery' && !b.feeFree && b.subtotal < s.min_delivery_order * 100);
   const foot = $('#cartFoot');
   foot.hidden = false;
   foot.innerHTML = `
@@ -281,7 +282,7 @@ function renderCart() {
   $('#cartBar').classList.add('show');
 }
 
-// Payment options for the chosen order type (decided by the server): cash only on delivery.
+// Payment options for the chosen order type (decided by the server, per the shop's cash settings).
 function payMethods() {
   const m = state.payments.byType?.[state.type] || ['upi'];
   if (!m.includes(state.payment)) state.payment = m[0];
@@ -317,7 +318,7 @@ function renderPayOpts() {
       ${m.includes('upi') ? `<label class="pay-opt"><input type="radio" name="pay" value="upi" ${state.payment === 'upi' ? 'checked' : ''}><div><b>GPay / UPI</b><small>Pay, then upload the payment screenshot to confirm your order</small></div><span class="pay-ico gpay">UPI</span></label>` : ''}
       ${m.includes('online') ? `<label class="pay-opt"><input type="radio" name="pay" value="online" ${state.payment === 'online' ? 'checked' : ''}><div><b>Pay online</b><small>UPI · GPay · PhonePe · Cards${state.payments.demo ? ' (demo)' : ''}</small></div><span class="pay-ico">⚡</span></label>` : ''}
       ${m.includes('cash') ? `<label class="pay-opt"><input type="radio" name="pay" value="cash" ${state.payment === 'cash' ? 'checked' : ''}><div><b>${cashLabel[state.type]}</b><small>${state.type === 'delivery' ? 'Pay the delivery person in cash' : 'Pay when you get your food'}</small></div><span class="pay-ico">💵</span></label>` : ''}
-      ${state.type !== 'delivery' && !m.includes('cash') ? `<p class="pay-note">Takeaway and dine-in orders are paid by UPI before we start cooking.</p>` : ''}`;
+      ${!m.includes('cash') ? `<p class="pay-note">${state.type === 'delivery' ? 'Delivery' : state.type === 'takeaway' ? 'Takeaway' : 'Dine-in'} orders are paid by UPI before we start cooking.</p>` : ''}`;
 }
 
 function syncCheckoutFields() {
