@@ -1,4 +1,13 @@
-import { $, esc, money, api, toast, recentOrders, payOnline, enablePush, pushSupported, chime, localNotify, blinkTitle, iosNeedsInstall, iosHelpHTML } from './common.js';
+import { $, esc, money, api, toast, recentOrders, payOnline, enablePush, pushSupported, chime, ring, localNotify, blinkTitle, iosNeedsInstall, iosHelpHTML } from './common.js';
+
+// "Ready" rings every 6 s (up to 10 times) until the customer touches the page
+let ringTimer = null;
+function startRinging() {
+  stopRinging(); let n = 0; ring();
+  ringTimer = setInterval(() => { if (++n >= 10) stopRinging(); else ring(); }, 6000);
+}
+function stopRinging() { clearInterval(ringTimer); ringTimer = null; }
+['pointerdown', 'keydown'].forEach((ev) => document.addEventListener(ev, stopRinging, { capture: true, passive: true }));
 import { billHTML, printReceipt } from './receipt.js';
 
 const token = new URLSearchParams(location.search).get('o');
@@ -313,7 +322,7 @@ async function refresh() {
     if (!shot && !uploading && serverShot) shot = serverShot; // an earlier upload (e.g. after reopening the page)
     const sig = JSON.stringify(order);
     if (lastStatus && order.status !== lastStatus && order.status !== 'new') {
-      chime(); // ring while the page is open
+      if (['ready', 'out_for_delivery'].includes(order.status)) startRinging(); else chime(true); // sound while the page is open
       const [title, body] = headline(order);
       toast(title);
       if (document.hidden) { // in another tab or app: pop up a notification (same tag as the push one, so never twice)

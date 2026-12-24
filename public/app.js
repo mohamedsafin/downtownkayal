@@ -1,4 +1,4 @@
-import { $, $$, esc, money, api, toast, rememberOrder, recentOrders, payOnline } from './common.js';
+import { $, $$, esc, money, api, toast, rememberOrder, recentOrders, payOnline, enablePush, pushSupported } from './common.js';
 
 const params = new URLSearchParams(location.search);
 // old table QR codes (?table=3) just start a dine-in order; table numbers are no longer asked
@@ -353,10 +353,18 @@ async function placeOrder() {
     return;
   }
   btn.disabled = true; btn.firstElementChild.textContent = 'Placing order…';
+  // ask now, while the tap still counts: browsers only show the "Allow notifications?" prompt after a tap
+  const perm = pushSupported() && Notification.permission === 'default' ? Notification.requestPermission().catch(() => 'default') : null;
   try {
     const r = await api('/api/orders', { body });
     rememberOrder(r.token, r.code);
     state.cart = {}; save('dt_cart', {});
+    // wait for the answer to the prompt, but never more than 10 s (an ignored prompt must not block the order page)
+    const answer = perm ? await Promise.race([perm, new Promise((z) => setTimeout(() => z('default'), 10000))]) : pushSupported() && Notification.permission;
+    if (answer === 'granted') {
+      // register this phone for this order's updates (don't hold the customer up for more than 4 s)
+      await Promise.race([enablePush(`/api/orders/${encodeURIComponent(r.token)}/push`, false).catch(() => {}), new Promise((z) => setTimeout(z, 4000))]);
+    }
     if (r.status === 'pending_payment' && state.payment === 'online') {
       try { await payOnline(r.token); } catch (e) { toast(e.message, 'error'); }
     }

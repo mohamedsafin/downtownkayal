@@ -190,3 +190,32 @@ export function chime(loud = false) {
   } catch {}
   navigator.vibrate?.([200, 100, 200]);
 }
+
+// Browsers keep sound off until the person touches the page: switch it on at the first tap anywhere,
+// so a later "order ready" can ring even if nobody touches the phone then.
+function unlockAudio() {
+  try { ctx ??= new AudioContext(); if (ctx.state !== 'running') ctx.resume(); } catch {}
+}
+['pointerdown', 'keydown', 'touchend'].forEach((ev) => document.addEventListener(ev, unlockAudio, { capture: true, passive: true }));
+
+// Loud phone-style ring (two bursts of a bright bell), for "your order is ready"
+export function ring() {
+  try {
+    ctx ??= new AudioContext();
+    if (ctx.state !== 'running') ctx.resume();
+    const out = ctx.createDynamicsCompressor(); out.threshold.value = -10; out.ratio.value = 4; out.connect(ctx.destination);
+    const t0 = ctx.currentTime;
+    for (let burst = 0; burst < 2; burst++) {
+      for (let k = 0; k < 10; k++) { // fast trill like an old phone bell
+        const t = t0 + burst * 1.2 + k * 0.08;
+        [[1318, 'square', 0.35], [1760, 'triangle', 0.5]].forEach(([f, type, vol]) => {
+          const o = ctx.createOscillator(), g = ctx.createGain();
+          o.type = type; o.frequency.value = k % 2 ? f * 1.12 : f;
+          g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.075);
+          o.connect(g).connect(out); o.start(t); o.stop(t + 0.08);
+        });
+      }
+    }
+  } catch {}
+  navigator.vibrate?.([400, 150, 400, 150, 800]);
+}

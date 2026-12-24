@@ -103,7 +103,7 @@ export async function orderChanged(o) {
   if (!subs.length) return;
   let msg = before?.status !== o.status ? customerMessage(o, before?.status) : null;
   if (!msg && paid && before && !before.paid && o.payment_method !== 'cash') msg = ['Payment received ✓', `We've received your ${money(o.total)} payment.`];
-  if (msg) send(subs, { title: `${msg[0]} · #${o.code}`, body: msg[1], tag: `order-${o.code}`, url: `/track?o=${o.token}` });
+  if (msg) send(subs, { title: `${msg[0]} · #${o.code}`, body: msg[1], tag: `order-${o.code}`, url: `/track?o=${o.token}`, sticky: ['ready', 'out_for_delivery'].includes(o.status) });
 }
 
 // The customer changed an order the shop can already see
