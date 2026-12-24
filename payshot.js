@@ -89,16 +89,30 @@ function readFields(text, expect) {
   // Many apps hide most of the ID and show only its last 4 characters, e.g. XXXXXX6183 or ••••6183
   const last4 = local.replace(/[^a-z0-9]/g, '').slice(-4);
   const maskRe = last4.length === 4 ? new RegExp('(?:[x*•·●∙°.\\-_]\\s*){2,}' + esc(last4) + '(?![a-z0-9])', 'i') : null;
-  const maskedLine = (!upiLine && maskRe && lines.find((l) => maskRe.test(l))) || null;
+  // OCR often turns the hiding dots into letters or digits ("cesses6183@indianbk", "226183@indianbk") or drops them
+  // ("6183@indianbk"): same bank handle, same last 4, and shorter than the real ID means a hidden copy of it
+  const cleanLocal = local.replace(/[^a-z0-9]/g, '');
+  const hiddenCopy = (u) => { const [l, h] = u.split('@'); const c = (l || '').replace(/[^a-z0-9]/g, '');
+    return h === handle && last4.length === 4 && c.endsWith(last4) && c.length < cleanLocal.length; };
+  const maskedLine = (!upiLine && maskRe && lines.find((l) => maskRe.test(l)))
+    || (!upiLine && lines.find((l) => [...l.matchAll(/([a-z0-9._-]{3,})\s*@\s*([a-z]{2,})/gi)].some((m) => hiddenCopy(`${m[1]}@${m[2]}`.toLowerCase())))) || null;
 
   // amounts: a number alone on its line (the big amount) or with ₹ / Rs / INR in front
-  const amounts = new Set();
+  // "Strong" amounts come with words that say they are the payment ("Payment of ₹1 completed", "Paid ₹240") or a
+  // ₹ sign; a bare number on its own line (the big amount) is only used when no strong amount was read.
+  const NUM = '([0-9][0-9,]{0,8}(?:\\.[0-9]{1,2})?)(?![0-9])';
+  const strong = new Set(), loose = new Set();
   for (const l of lines) {
-    const alone = l.match(/^(?:[₹%=&¥]|RS\.?|INR)?\s*([0-9][0-9,]{0,8}(?:\.[0-9]{1,2})?)$/i);
-    if (alone) amounts.add(alone[1]);
-    for (const m of l.matchAll(/(?:₹|\bRS\.?|\bINR)\s*([0-9][0-9,]{0,8}(?:\.[0-9]{1,2})?)/gi)) amounts.add(m[1]);
+    for (const m of l.matchAll(new RegExp('(?:PAYMENT\\s+OF|PAID|AMOUNT|SENT)\\s*:?\\s*(?:[₹%=&¥*?]|RS\\.?|INR)?\\s*' + NUM, 'gi'))) strong.add(m[1]);
+    for (const m of l.matchAll(new RegExp('(?:₹|\\bRS\\.?|\\bINR)\\s*' + NUM, 'gi'))) strong.add(m[1]);
+    // skip bank-account lines and numbers with a leading 0 (last digits of an account, e.g. "0751")
+    if (/BANK|A\/C|ACCOUNT|XX/i.test(l)) continue;
+    const alone = l.match(/^(?:[₹%=&¥*]|RS\.?|INR)?\s*([1-9][0-9,]{0,8}(?:\.[0-9]{1,2})?)$/i);
+    if (alone) loose.add(alone[1]);
   }
-  const amountVals = [...amounts].map((a) => Number(a.replace(/,/g, ''))).filter((n) => n > 0 && n < 1e7);
+  const toVals = (set) => [...set].map((a) => Number(a.replace(/,/g, ''))).filter((n) => n > 0 && n < 1e7);
+  const strongVals = toVals(strong);
+  const amountVals = toVals(new Set([...strong, ...loose]));
 
   // order IDs written as DT + digits (O/I/S read for 0/1/5 are corrected inside the number only)
   const ids = new Set();
@@ -121,7 +135,7 @@ function readFields(text, expect) {
   const date = dm ? new Date(`${dm[2]} ${dm[1]} ${dm[3]} 12:00 GMT+0530`) : null;
 
   return {
-    merchantLine, upiLine, maskedLine, last4, anyUpi, amountVals, ids: [...ids], noteLine,
+    merchantLine, upiLine, maskedLine, last4, anyUpi, hiddenUpis: anyUpi.filter(hiddenCopy), amountVals, strongVals, ids: [...ids], noteLine,
     status: bad ? bad[1] : good ? good[1] : null, statusOk: !!good && !bad,
     utr: utr && utr.length === 12 ? utr : null, date: date && !isNaN(date) ? date : null,
   };
@@ -167,6 +181,7 @@ export async function verify(shotId) {
     const t = String(v);
     return !(/^[237]\d/.test(t) && other.includes(Number(t.slice(1))));
   });
+  if (f1.strongVals.length || f2.strongVals.length) { f1.amountVals = f1.strongVals; f2.amountVals = f2.strongVals; }
   const a1 = fixRupee(f1.amountVals, f2.amountVals), a2 = fixRupee(f2.amountVals, f1.amountVals);
   f1.amountVals = a1; f2.amountVals = a2;
   const amountsAll = [...new Set([...a1, ...a2])];
@@ -176,7 +191,7 @@ export async function verify(shotId) {
   const maskedUpi = !fullUpi && !!(f1.maskedLine || f2.maskedLine);
   const upiHit = fullUpi || maskedUpi;
   const otherUpis = [...new Set([...f1.anyUpi, ...f2.anyUpi])].filter((u) => u.replace(/[^a-z0-9]/g, '') !== expect.upi.replace(/[^a-z0-9]/g, '')
-    && !(maskedUpi && u.split('@')[0].replace(/[^a-z0-9]/g, '').endsWith(f1.last4)));
+    && !(maskedUpi && u.split('@')[0].replace(/[^a-z0-9]/g, '').endsWith(f1.last4)) && !f1.hiddenUpis.includes(u) && !f2.hiddenUpis.includes(u));
   const statusBad = [f1.status, f2.status].find((s) => s && !['COMPLETED', 'SUCCESSFUL', 'SUCCESSFULLY', 'SUCCESS', 'PAID', 'PAYMENT DONE', 'SENT'].includes(s));
   const statusOk = (f1.statusOk || f2.statusOk) && !statusBad;
   const utr = f1.utr || f2.utr;
@@ -206,7 +221,7 @@ export async function verify(shotId) {
     { key: 'merchant', label: 'Merchant name', ok: merchantHit,
       detail: merchantHit ? expect.merchant : `"${expect.merchant}" not found` },
     { key: 'upi', label: 'UPI ID', ok: upiHit,
-      detail: maskedUpi ? `Ends in ${f1.last4} (rest hidden by the app)` : upiHit ? expect.upi : otherUpis.length ? `Paid to ${otherUpis[0]}, not ${expect.upi}` : `${expect.upi} not found` },
+      detail: maskedUpi ? `Ends in ${f1.last4} (rest hidden by the app)` : upiHit ? expect.upi : otherUpis.length ? `Paid to ${otherUpis[0]}, not ${expect.upi}` : `not visible. Scroll down in your UPI app until the line with …${expect.upi.split('@')[0].slice(-4)}@${expect.upi.split('@')[1]} shows, then take the screenshot` },
     { key: 'amount', label: 'Payment amount', ok: amountHit,
       detail: amountHit ? `₹${expect.amount}` : amountsAll.length ? `Shows ₹${amountsAll[0]}, order total is ₹${expect.amount}` : `₹${expect.amount} not found` },
     { key: 'order', label: 'Order ID', ok: ids.includes(expect.code) && !otherIds.length,
