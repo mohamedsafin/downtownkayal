@@ -125,16 +125,36 @@ function render(o, store, upi) {
 function upiPanel(o, upi) {
   return `<div class="panel upi-pay">
     <div class="pay-step"><span class="n">1</span><div><b>Pay ${money(o.total)}</b><small>to ${esc(upi.name)}</small></div></div>
-    ${isMobile ? `<a class="btn btn-primary btn-block upi-btn" href="${esc(gpayLink(upi.link))}"><span class="upi-mark">G Pay</span> Pay with Google Pay</a>
-      <a class="btn btn-outline btn-block upi-alt" href="${esc(upi.link)}">PhonePe, Paytm or other UPI app</a>` : ''}
-    <div class="upi-qr ${isMobile ? 'small' : ''}">
+    ${isMobile ? `<div class="pay-ways">
+      <div class="pay-way">
+        <b>Pay to the UPI ID</b>
+        <ol>
+          <li>Copy the UPI ID: <button class="upi-id" id="copyUpi" title="Copy UPI ID">${esc(upi.id)} <span>Copy</span></button></li>
+          <li>In GPay, PhonePe or Paytm tap <b>Pay UPI ID or number</b> (PhonePe: <b>To Mobile / UPI ID</b>) and paste it</li>
+          <li>Enter <b>${money(o.total)}</b> and add the note <button class="upi-id" id="copyNote" title="Copy payment note">${esc(upi.note)} <span>Copy</span></button></li>
+        </ol>
+      </div>
+      <div class="pay-way">
+        <b>Or scan the QR from your gallery</b>
+        <div class="upi-qr small">
+          <img src="/api/orders/${encodeURIComponent(token)}/upi-qr.svg" alt="UPI QR code for ${money(o.total)}" width="220" height="220">
+          <div><a class="btn btn-outline" href="/api/orders/${encodeURIComponent(token)}/upi-qr.png" download="down-town-${esc(o.code)}.png">⬇ Save QR</a>
+            <p class="muted">In your UPI app tap <b>Scan</b> → gallery icon → pick this QR. Amount and note fill in.</p></div>
+        </div>
+      </div>
+      <details class="quick-pay"><summary>Quick pay button</summary>
+        <p class="muted">Opens your UPI app with everything filled in. Some apps refuse this with “money was not debited” — if that happens, use one of the ways above.</p>
+        <a class="btn btn-outline btn-block upi-btn" href="${esc(gpayLink(upi.link))}"><span class="upi-mark">G Pay</span> Open Google Pay</a>
+        <a class="btn btn-outline btn-block upi-alt" href="${esc(upi.link)}">PhonePe, Paytm or other UPI app</a>
+      </details>
+    </div>` : `<div class="upi-qr">
       <img src="/api/orders/${encodeURIComponent(token)}/upi-qr.svg" alt="UPI QR code for ${money(o.total)}" width="220" height="220">
-      <div><b>${isMobile ? 'Or scan from another phone' : 'Scan with GPay or any UPI app'}</b>
+      <div><b>Scan with GPay or any UPI app</b>
         <p class="muted">Amount <b>${money(o.total)}</b></p>
         <button class="upi-id" id="copyUpi" title="Copy UPI ID">${esc(upi.id)} <span>Copy</span></button></div>
     </div>
 
-    <p class="note-help">Paying by typing the UPI ID? Add this note: <button class="upi-id" id="copyNote" title="Copy payment note">${esc(upi.note)} <span>Copy</span></button></p>
+    <p class="note-help">Paying by typing the UPI ID? Add this note: <button class="upi-id" id="copyNote" title="Copy payment note">${esc(upi.note)} <span>Copy</span></button></p>`}
 
     <div class="pay-step"><span class="n">2</span><div><b>Upload your successful payment screenshot</b><small>Required to confirm your order</small></div></div>
     <div class="shot-howto">

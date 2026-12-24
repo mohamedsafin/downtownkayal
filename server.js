@@ -251,6 +251,14 @@ app.get('/api/orders/:token/upi-qr.svg', async (req, res) => {
   const svg = await QRCode.toString(upiLink(o, s), { type: 'svg', margin: 1, errorCorrectionLevel: 'M', color: { dark: '#17110f', light: '#ffffff' } });
   res.type('image/svg+xml').set('Cache-Control', 'no-store').send(svg);
 });
+// PNG copy to save to the phone's gallery and scan from inside the UPI app (works where app links are refused)
+app.get('/api/orders/:token/upi-qr.png', async (req, res) => {
+  const o = await getOrderByToken(req.params.token);
+  const s = await getSettings();
+  if (!o || o.payment_method !== 'upi' || !s.upi_id) return res.status(404).end();
+  const png = await QRCode.toBuffer(upiLink(o, s), { type: 'png', width: 640, margin: 4, errorCorrectionLevel: 'M' });
+  res.type('image/png').set('Cache-Control', 'no-store').attachment(`down-town-${o.code}.png`).send(png);
+});
 
 // ---- UPI payment screenshot ----
 // What the customer sees about their latest screenshot (no OCR text, no staff-only warnings)

@@ -651,3 +651,15 @@ dialog.bill-dlg:not([open]) { display: none; }
   .edit-banner .btn { width: 100%; }
 }
 .panel.notify .ios-steps b { display: inline; }
+
+/* mobile UPI payment: in-app ways first, app link as a fallback */
+.pay-ways { display: grid; gap: 12px; margin-bottom: 22px; }
+.pay-way { padding: 14px; border: 1.5px solid var(--line); border-radius: 18px; }
+.pay-way > b { display: block; margin-bottom: 8px; }
+.pay-way ol { margin: 0; padding-left: 20px; display: grid; gap: 8px; font-size: 13.5px; line-height: 1.45; }
+.pay-way .upi-qr { margin: 0; border: 0; padding: 0; }
+.pay-way .upi-qr p { margin: 8px 0 0; font-size: 12.5px; }
+.quick-pay { padding: 4px 4px 0; }
+.quick-pay summary { cursor: pointer; font-weight: 700; font-size: 13.5px; color: var(--muted); padding: 6px 0; }
+.quick-pay p { font-size: 12.5px; margin: 4px 0 10px; }
+.quick-pay .upi-btn { margin-bottom: 8px; }
