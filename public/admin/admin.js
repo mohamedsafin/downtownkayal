@@ -794,3 +794,9 @@ async function start() {
   const { admin } = await fetch('/api/admin/me').then((r) => r.json());
   admin ? start() : showLogin();
 })();
+
+$('#newPrinterKey')?.addEventListener('click', async () => {
+  if (!confirm('Make a new printer setup file? The one on the shop computer stops working until you download and open the new one there.')) return;
+  try { await api('/api/admin/printer/new-key', { body: {} }); toast('Done. Download the printer setup again on the shop computer.'); }
+  catch (e) { toast(e.message, 'error'); }
+});

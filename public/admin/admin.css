@@ -395,3 +395,5 @@ body.admin { background: #f6f1ed; }
 .shop-open.after { background: #fff4dc; }
 .shop-open.after .knob { background: #c98a00; }
 .shop-open.after em { color: #7a5200; }
+
+.howto .btn-sm { padding: 6px 12px; font-size: 13px; margin: 4px 0 0; display: inline-flex; }

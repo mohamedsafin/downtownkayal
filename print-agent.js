@@ -27,7 +27,9 @@ async function loadConfig() {
   let c = {};
   try { c = JSON.parse(fs.readFileSync(CONFIG, 'utf8')); } catch {}
   c.site ||= process.env.SITE;
+  c.key = process.env.PRINTER_KEY || c.key; // set by the one-click setup file: no password needed
   c.password ||= process.env.ADMIN_PASSWORD;
+  if (c.site && c.key) return { ...c, site: c.site.replace(/\/+$/, '') };
   if (!c.site || !c.password) {
     const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
     c.site ||= (await rl.question('Website address [https://downtownkayal.onrender.com]: ')).trim() || 'https://downtownkayal.onrender.com';
@@ -54,7 +56,7 @@ const remember = (k) => { printed.add(k); fs.writeFileSync(PRINTED, JSON.stringi
 async function api(p, opts = {}) {
   const r = await fetch(cfg.site + p, {
     method: opts.method || (opts.body ? 'POST' : 'GET'),
-    headers: { cookie, ...(opts.body ? { 'Content-Type': 'application/json' } : {}) },
+    headers: { ...auth(), ...(opts.body ? { 'Content-Type': 'application/json' } : {}) },
     body: opts.body ? JSON.stringify(opts.body) : undefined,
   });
   if (r.status === 401 && !p.endsWith('/login')) { await login(); return api(p, opts); }
@@ -62,7 +64,9 @@ async function api(p, opts = {}) {
   if (!r.ok) throw new Error(data.error || 'HTTP ' + r.status);
   return data;
 }
+const auth = () => (cfg.key ? { 'x-printer-key': cfg.key } : { cookie });
 async function login() {
+  if (cfg.key) { log('This printer setup file is no longer valid. Download a new one from Admin → Settings → Receipt printer.'); process.exit(3); }
   const r = await fetch(cfg.site + '/api/admin/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: cfg.password }) });
   if (!r.ok) {
     const e = (await r.json().catch(() => ({}))).error || 'HTTP ' + r.status;
@@ -207,7 +211,7 @@ async function catchUp() {
 
 // ---------- live connection to the admin stream ----------
 async function listen() {
-  const r = await fetch(cfg.site + '/api/admin/stream', { headers: { cookie, Accept: 'text/event-stream' } });
+  const r = await fetch(cfg.site + '/api/admin/stream', { headers: { ...auth(), Accept: 'text/event-stream' } });
   if (r.status === 401) { await login(); return listen(); }
   if (!r.ok) throw new Error('Stream HTTP ' + r.status);
   log('Connected to', cfg.site);
@@ -237,7 +241,7 @@ async function listen() {
 
 // ---------- start ----------
 log('Down Town print helper starting. Keep this window open.');
-await login();
+if (!cfg.key) await login();
 ({ settings } = await api('/api/admin/settings'));
 log(settings.printer_ip ? `Printer: ${settings.printer_ip}:${settings.printer_port}, ${settings.printer_width} mm, auto print: ${settings.printer_auto}`
   : 'No printer IP set yet. Add it in the admin panel: Settings → Printer.');

@@ -175,9 +175,11 @@
               <ol>
                 <li>Connect the printer to the shop Wi-Fi or router. Print its self-test page (hold the FEED button while switching it on) to see its <b>IP address</b>.</li>
                 <li>Enter the IP address above and save.</li>
-                <li>On a computer in the shop that stays on (same Wi-Fi), install <b>Node.js</b> from nodejs.org, <a href="/api/admin/print-agent.js" download>download the print helper</a>, open a terminal in that folder and run <code>node print-agent.mjs</code>. Enter the website address and admin password once.</li>
-                <li>Keep that window open. This card shows <b>Print helper connected</b> when it works. Then tap <b>Print a test page</b>.</li>
+                <li>On a Windows computer in the shop that stays on (same Wi-Fi as the printer), open this admin page and tap <a class="btn btn-outline btn-sm" href="/api/admin/printer-setup.bat" download>⬇ Download printer setup</a></li>
+                <li>Double-click the downloaded file <b>Down Town printer</b>. If Windows shows “Windows protected your PC”, tap <b>More info → Run anyway</b>. The first time it installs what it needs (a few minutes). Keep its window open; it also starts by itself whenever the computer turns on.</li>
+                <li>This box turns green: <b>Print helper connected … is ready</b>. Tap <b>Print a test page</b>.</li>
               </ol>
+              <p class="muted small">The setup file works without your password, so don't share it. If it was shared by mistake, <button type="button" class="link-btn" id="newPrinterKey">make a new setup file</button> (old ones stop working).</p>
               <p class="muted small">The website runs on the internet, so it cannot reach a printer on your shop Wi-Fi directly; the print helper passes the tickets on. Without it, the KOT and Bill buttons print through this device's print dialog.</p>
             </details>
             <label class="row-switch" style="margin-top:10px"><span><b>Print from this computer (USB printer)</b><small>Only if your printer is plugged into this computer by cable instead of Wi‑Fi. When you tap Accept, the print window opens so you can print the kitchen ticket. Leave it off if you use the Wi‑Fi printer above. Applies to this device only.</small></span><span class="switch"><input type="checkbox" id="autoKot"><span></span></span></label>

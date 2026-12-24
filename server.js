@@ -429,7 +429,26 @@ app.post('/api/admin/logout', (_req, res) => {
 app.get('/api/admin/me', (req, res) => res.json({ admin: isAdmin(req) }));
 
 // ---------- admin API ----------
-app.use('/api/admin', requireAdmin);
+// The shop computer's print helper signs in with a printer key (built into its setup file) instead of the
+// admin password. The key opens only what the helper needs.
+let printerKey = null;
+async function getPrinterKey(renew = false) {
+  if (!renew && printerKey) return printerKey;
+  const row = renew ? null : await db.get("SELECT value FROM settings WHERE key = 'printer_key'");
+  printerKey = row?.value || crypto.randomBytes(24).toString('base64url');
+  if (!row) await db.run('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value', 'printer_key', printerKey);
+  return printerKey;
+}
+const PRINTER_ROUTES = new Set(['GET /settings', 'GET /stream', 'GET /orders', 'POST /printer/hello', 'GET /print-agent.js']);
+app.use('/api/admin', async (req, res, next) => {
+  if (isAdmin(req)) return next();
+  const k = String(req.headers['x-printer-key'] || '');
+  if (k && PRINTER_ROUTES.has(`${req.method} ${req.path}`)) {
+    const key = await getPrinterKey();
+    if (k.length === key.length && crypto.timingSafeEqual(Buffer.from(k), Buffer.from(key))) return next();
+  }
+  fail(res, 401, 'Please log in');
+});
 
 app.post('/api/admin/push/test', async (_req, res) => {
   const n = await sendTest();
@@ -648,6 +667,83 @@ app.post('/api/admin/printer/hello', (req, res) => {
 setInterval(() => { if (printer.seen && !printerState().online && printer.ok !== null) { printer.ok = null; broadcast('printer', printerState()); } }, 30_000);
 // the print helper, downloadable from the admin panel
 app.get('/api/admin/print-agent.js', (_req, res) => res.download(fileURLToPath(new URL('./print-agent.js', import.meta.url)), 'print-agent.mjs'));
+// One-click setup for a Windows computer: installs Node.js if needed, fetches the helper, starts it with Windows
+// and runs it. The file carries the printer key, so nobody types a password.
+app.get('/api/admin/printer-setup.bat', async (req, res) => {
+  if (!isAdmin(req)) return fail(res, 401, 'Please log in');
+  const site = `${req.headers['x-forwarded-proto'] || req.protocol}://${req.get('host')}`;
+  const bat = printerBat(site, await getPrinterKey());
+  res.set('Cache-Control', 'no-store').attachment('Down Town printer.bat').type('application/octet-stream').send(bat.replace(/\r?\n/g, '\r\n'));
+});
+// Make a new key: setup files downloaded before stop working (use if one was shared by mistake)
+app.post('/api/admin/printer/new-key', async (req, res) => {
+  if (!isAdmin(req)) return fail(res, 401, 'Please log in');
+  await getPrinterKey(true);
+  res.json({ ok: true });
+});
+function printerBat(site, key) {
+  return `@echo off
+title Down Town printer - keep this window open
+setlocal
+set "SITE=${site}"
+set "PRINTER_KEY=${key}"
+set "APPDIR=%LOCALAPPDATA%\\DownTownPrinter"
+if not exist "%APPDIR%" mkdir "%APPDIR%"
+echo.
+echo  Down Town printer
+echo  -----------------
+echo.
+
+rem --- 1. Node.js (installed once) ---
+set "NODE="
+where node >nul 2>nul && set "NODE=node"
+if not defined NODE if exist "%ProgramFiles%\\nodejs\\node.exe" set "NODE=%ProgramFiles%\\nodejs\\node.exe"
+if defined NODE goto havenode
+echo  Installing Node.js - one time only. Please wait and click Yes if Windows asks.
+winget install -e --id OpenJS.NodeJS.LTS --accept-package-agreements --accept-source-agreements
+if exist "%ProgramFiles%\\nodejs\\node.exe" set "NODE=%ProgramFiles%\\nodejs\\node.exe"
+if defined NODE goto havenode
+echo.
+echo  Could not install Node.js by itself. The download page will open now:
+echo  install the LTS version, then double-click this file again.
+start "" https://nodejs.org/en/download
+pause
+exit /b 1
+:havenode
+
+rem --- 2. Start with Windows (a copy of this file in the Startup folder) ---
+set "STARTUP=%APPDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\Down Town printer.bat"
+if /i not "%~f0"=="%STARTUP%" copy /y "%~f0" "%STARTUP%" >nul && echo  Will start by itself when this computer turns on.
+
+rem --- 3. Get the latest print helper and run it (restarts by itself if it stops) ---
+:run
+echo  Connecting to %SITE% ...
+curl -fsSL --retry 3 --retry-delay 5 -H "x-printer-key: %PRINTER_KEY%" -o "%APPDIR%\\print-agent.new" "%SITE%/api/admin/print-agent.js"
+set "CURLERR=%errorlevel%"
+if "%CURLERR%"=="0" move /y "%APPDIR%\\print-agent.new" "%APPDIR%\\print-agent.mjs" >nul
+if "%CURLERR%"=="22" (
+  echo.
+  echo  This setup file is no longer valid. Download a new one from Admin - Settings - Receipt printer.
+  pause
+  exit /b 1
+)
+if not exist "%APPDIR%\\print-agent.mjs" (
+  echo  Could not reach the website. Check the internet. Trying again in 30 seconds...
+  timeout /t 30 >nul
+  goto run
+)
+"%NODE%" "%APPDIR%\\print-agent.mjs"
+if "%errorlevel%"=="3" (
+  echo.
+  echo  This setup file is no longer valid. Download a new one from Admin - Settings - Receipt printer.
+  pause
+  exit /b 1
+)
+echo  The printer helper stopped. Starting again in 10 seconds - close this window to stop it.
+timeout /t 10 >nul
+goto run
+`;
+}
 app.post('/api/admin/print', async (req, res) => {
   if (!printerState().online) return fail(res, 409, 'The print helper is not running on the shop computer.');
   const kind = ['kot', 'bill', 'test'].includes(req.body?.kind) ? req.body.kind : null;
