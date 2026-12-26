@@ -397,3 +397,8 @@ body.admin { background: #f6f1ed; }
 .shop-open.after em { color: #7a5200; }
 
 .howto .btn-sm { padding: 6px 12px; font-size: 13px; margin: 4px 0 0; display: inline-flex; }
+
+/* printer card: numbered setup steps */
+.setup-steps { margin: 10px 0 14px; padding-left: 20px; display: grid; gap: 8px; font-size: 13.5px; line-height: 1.45; }
+.setup-steps .btn-sm { padding: 6px 12px; font-size: 13px; margin-top: 4px; display: inline-flex; }
+#printerCard [data-mode] { margin-top: 4px; }

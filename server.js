@@ -1,5 +1,6 @@
 import express from 'express';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import QRCode from 'qrcode';
@@ -666,7 +667,13 @@ app.post('/api/admin/printer/hello', (req, res) => {
 });
 setInterval(() => { if (printer.seen && !printerState().online && printer.ok !== null) { printer.ok = null; broadcast('printer', printerState()); } }, 30_000);
 // the print helper, downloadable from the admin panel
-app.get('/api/admin/print-agent.js', (_req, res) => res.download(fileURLToPath(new URL('./print-agent.js', import.meta.url)), 'print-agent.mjs'));
+// the print helper as one file: the shared ticket code (public/escpos.js) goes in place of its import
+app.get('/api/admin/print-agent.js', async (_req, res) => {
+  const read = (f) => fs.promises.readFile(fileURLToPath(new URL(f, import.meta.url)), 'utf8');
+  const [agent, tickets] = await Promise.all([read('./print-agent.js'), read('./public/escpos.js')]);
+  const one = agent.replace(/^import \{[^}]*\} from '\.\/public\/escpos\.js';$/m, () => tickets.replace(/^export /gm, ''));
+  res.set('Cache-Control', 'no-store').attachment('print-agent.mjs').type('text/javascript').send(one);
+});
 // One-click setup for a Windows computer: installs Node.js if needed, fetches the helper, starts it with Windows
 // and runs it. The file carries the printer key, so nobody types a password.
 app.get('/api/admin/printer-setup.bat', async (req, res) => {

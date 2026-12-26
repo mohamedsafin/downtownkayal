@@ -1,5 +1,6 @@
 import { $, $$, esc, money, toast, enablePush, pushSupported, localNotify, blinkTitle, iosNeedsInstall, iosHelpHTML } from '/common.js';
 import { kotHTML, billHTML, printReceipt } from '/receipt.js';
+import { kot as kotTicket, bill as billTicket, testPage as testTicket } from '/escpos.js';
 
 const orders = new Map(); // id -> order (active ones)
 let settings = {};
@@ -23,13 +24,42 @@ async function api(path, opts = {}) {
 let store = null; // shop details for printed bills
 async function getStore() { store ??= (await fetch('/api/menu').then((r) => r.json())).store; return store; }
 let printerInfo = { online: false };
+// How this device prints (saved per device): pos = built-in printer of an Android POS through the RawBT app,
+// network = Wi-Fi/LAN printer through the print helper on a Windows computer, dialog = the browser's print window.
+function printMode() {
+  const m = localStorage.getItem('dt_print_mode');
+  if (['pos', 'network', 'dialog'].includes(m)) return m;
+  if (/SUNMI|V2s|V2_PRO|T2s?\b|D2s?\b/i.test(navigator.userAgent)) return 'pos';
+  return settings.printer_ip ? 'network' : 'dialog';
+}
+const posWidth = () => +(localStorage.getItem('dt_pos_width') || 58);
+// Hand ESC/POS bytes to RawBT, which prints them on the device's printer (RawBT's documented web intent)
+function rawbtPrint(bytes) {
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 8192) bin += String.fromCharCode(...bytes.subarray(i, i + 8192));
+  location.href = `intent:base64,${btoa(bin)}#Intent;scheme=rawbt;package=ru.a402d.rawbtprinter;end;`;
+}
 async function printOrder(o, kind) {
-  if (printerInfo.online && settings.printer_ip) { // send to the network printer through the print helper
-    try { await api('/api/admin/print', { body: { kind, orderId: o.id } }); toast(`${kind === 'kot' ? 'Kitchen ticket' : 'Bill'} sent to the printer`); return; }
-    catch (err) { toast(err.message + ' Opening the print dialog instead.', 'error'); }
+  const mode = printMode();
+  if (mode === 'pos') {
+    const s = store || await getStore();
+    return rawbtPrint(kind === 'kot' ? kotTicket(o, (o.edits || 0) > 0, posWidth()) : billTicket(o, s, posWidth()));
+  }
+  if (mode === 'network') {
+    if (printerInfo.online && settings.printer_ip) { // send to the network printer through the print helper
+      try { await api('/api/admin/print', { body: { kind, orderId: o.id } }); toast(`${kind === 'kot' ? 'Kitchen ticket' : 'Bill'} sent to the printer`); return; }
+      catch (err) { toast(err.message + ' Opening the print window instead.', 'error'); }
+    } else toast('The printer computer is not connected. Opening the print window instead.', 'error');
   }
   const s = await getStore();
   printReceipt(kind === 'kot' ? kotHTML(o, s) : billHTML(o, s));
+}
+function syncPrintMode() {
+  const m = printMode();
+  $('#printMode').value = m;
+  $$('#printerCard [data-mode]').forEach((el) => (el.hidden = el.dataset.mode !== m));
+  $('#autoKotRow').hidden = m === 'network'; // the network printer has its own automatic setting
+  $('#posWidth').value = String(posWidth());
 }
 const autoKot = () => localStorage.getItem('dt_autokot') === '1';
 
@@ -252,7 +282,7 @@ $('#board').addEventListener('click', async (e) => {
     const { order } = await api(`/api/admin/orders/${o.id}`, { method: 'PATCH', body: act === 'paid' ? { paid: true } : { status: act } });
     upsert(order);
     // browser print on accept, unless the network printer already prints tickets by itself
-    if (act === 'preparing' && autoKot() && !(printerInfo.online && settings.printer_auto !== 'off')) printOrder(order, 'kot');
+    if (act === 'preparing' && autoKot() && printMode() !== 'network') printOrder(order, 'kot');
     // on phones, stay on "New" while more orders wait there
     if (nextStage[act] && !(act === 'preparing' && [...orders.values()].some((x) => x.status === 'new'))) showStage(nextStage[act]);
     if (act === 'completed') toast(`#${o.code} done ✓`);
@@ -672,7 +702,8 @@ function syncPrinterUI() {
 }
 async function loadSettings() {
   const r = await api('/api/admin/settings');
-  settings = r.settings; shopNow = r.status; printerInfo = r.printer; syncSettingsUI(); syncPrinterUI();
+  settings = r.settings; shopNow = r.status; printerInfo = r.printer; syncSettingsUI(); syncPrinterUI(); syncPrintMode();
+  getStore().catch(() => {}); // ready before a print tap
   $('#rzpStatus').innerHTML = r.razorpay
     ? '<span class="paid-badge">Razorpay on</span> Online card / UPI payments through Razorpay are also available.'
     : 'Razorpay is not connected, so it is hidden from customers.';
@@ -709,6 +740,9 @@ $('#savePrinter').addEventListener('click', () => {
   });
   saveSettings(patch);
 });
+$('#printMode').addEventListener('change', (e) => { localStorage.setItem('dt_print_mode', e.target.value); syncPrintMode(); });
+$('#posWidth').addEventListener('change', (e) => localStorage.setItem('dt_pos_width', e.target.value));
+$('#posTest').addEventListener('click', () => rawbtPrint(testTicket(posWidth(), ['Android POS (RawBT)'])));
 $('#testPrint').addEventListener('click', async () => {
   try { await api('/api/admin/print', { body: { kind: 'test' } }); toast('Test page sent to the printer'); } catch (err) { toast(err.message, 'error'); }
 });

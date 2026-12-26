@@ -163,26 +163,51 @@
           </div>
           <div class="a-card" id="printerCard">
             <h3>Receipt printer</h3>
-            <p class="printer-state" id="printerState"></p>
-            <div class="form-2">
-              <label class="field"><span>Printer IP address</span><input data-set="printer_ip" data-pr inputmode="decimal" placeholder="192.168.1.50" autocomplete="off"></label>
-              <label class="field"><span>Port</span><input type="number" data-set="printer_port" data-pr min="1" max="65535" placeholder="9100"></label>
-              <label class="field"><span>Paper width</span><select data-set="printer_width" data-pr><option value="80">80 mm</option><option value="58">58 mm</option></select></label>
-              <label class="field"><span>Print kitchen ticket automatically</span><select data-set="printer_auto" data-pr><option value="off">No, only when I tap KOT</option><option value="new">When a new order arrives</option><option value="accept">When I accept an order</option></select></label>
-            </div>
-            <div class="qr-actions"><button class="btn btn-primary" id="savePrinter">Save printer</button><button class="btn btn-outline" id="testPrint">🖨 Print a test page</button></div>
-            <details class="howto"><summary>How to connect a Wi-Fi / LAN printer</summary>
-              <ol>
-                <li>Connect the printer to the shop Wi-Fi or router. Print its self-test page (hold the FEED button while switching it on) to see its <b>IP address</b>.</li>
-                <li>Enter the IP address above and save.</li>
-                <li>On a Windows computer in the shop that stays on (same Wi-Fi as the printer), open this admin page and tap <a class="btn btn-outline btn-sm" href="/api/admin/printer-setup.bat" download>⬇ Download printer setup</a></li>
-                <li>Double-click the downloaded file <b>Down Town printer</b>. If Windows shows “Windows protected your PC”, tap <b>More info → Run anyway</b>. The first time it installs what it needs (a few minutes). Keep its window open; it also starts by itself whenever the computer turns on.</li>
-                <li>This box turns green: <b>Print helper connected … is ready</b>. Tap <b>Print a test page</b>.</li>
+            <label class="field"><span>How does this device print? <em>(saved on this device)</em></span><select id="printMode">
+              <option value="pos">Built-in printer of this Android POS (Sunmi and others)</option>
+              <option value="network">Wi‑Fi / LAN printer, through a Windows computer</option>
+              <option value="dialog">Normal print window (printer plugged into this computer)</option>
+            </select></label>
+
+            <div data-mode="pos">
+              <p class="printer-state" id="posState">Prints on this device's own receipt printer through the free <b>RawBT</b> app.</p>
+              <ol class="setup-steps">
+                <li>Install <b>RawBT</b> from the Play Store on this POS: <a class="btn btn-outline btn-sm" href="https://play.google.com/store/apps/details?id=ru.a402d.rawbtprinter" target="_blank" rel="noopener">Open Play Store</a></li>
+                <li>Open RawBT → <b>Settings</b> → <b>Connection method</b> → choose this device's <b>built-in printer</b>. Print RawBT's own test page to check.</li>
+                <li>Come back here and tap <b>Print a test page</b>. If Chrome asks which app to open, choose <b>RawBT</b> → <b>Always</b>.</li>
               </ol>
-              <p class="muted small">The setup file works without your password, so don't share it. If it was shared by mistake, <button type="button" class="link-btn" id="newPrinterKey">make a new setup file</button> (old ones stop working).</p>
-              <p class="muted small">The website runs on the internet, so it cannot reach a printer on your shop Wi-Fi directly; the print helper passes the tickets on. Without it, the KOT and Bill buttons print through this device's print dialog.</p>
-            </details>
-            <label class="row-switch" style="margin-top:10px"><span><b>Print from this computer (USB printer)</b><small>Only if your printer is plugged into this computer by cable instead of Wi‑Fi. When you tap Accept, the print window opens so you can print the kitchen ticket. Leave it off if you use the Wi‑Fi printer above. Applies to this device only.</small></span><span class="switch"><input type="checkbox" id="autoKot"><span></span></span></label>
+              <div class="form-2">
+                <label class="field"><span>Paper width</span><select id="posWidth"><option value="58">58 mm (small POS, e.g. Sunmi V2)</option><option value="80">80 mm (counter POS, e.g. Sunmi T2)</option></select></label>
+              </div>
+              <div class="qr-actions"><button class="btn btn-primary" id="posTest">🖨 Print a test page</button></div>
+            </div>
+
+            <div data-mode="network">
+              <p class="printer-state" id="printerState"></p>
+              <div class="form-2">
+                <label class="field"><span>Printer IP address</span><input data-set="printer_ip" data-pr inputmode="decimal" placeholder="192.168.1.50" autocomplete="off"></label>
+                <label class="field"><span>Port</span><input type="number" data-set="printer_port" data-pr min="1" max="65535" placeholder="9100"></label>
+                <label class="field"><span>Paper width</span><select data-set="printer_width" data-pr><option value="80">80 mm</option><option value="58">58 mm</option></select></label>
+                <label class="field"><span>Print kitchen ticket automatically</span><select data-set="printer_auto" data-pr><option value="off">No, only when I tap KOT</option><option value="new">When a new order arrives</option><option value="accept">When I accept an order</option></select></label>
+              </div>
+              <div class="qr-actions"><button class="btn btn-primary" id="savePrinter">Save printer</button><button class="btn btn-outline" id="testPrint">🖨 Print a test page</button></div>
+              <details class="howto"><summary>How to connect a Wi-Fi / LAN printer</summary>
+                <ol>
+                  <li>Connect the printer to the shop Wi-Fi or router. Print its self-test page (hold the FEED button while switching it on) to see its <b>IP address</b>. (192.168.0.1 or 192.168.1.1 is usually the Wi-Fi router, not the printer.)</li>
+                  <li>Enter the IP address above and save.</li>
+                  <li>On a <b>Windows computer</b> in the shop that stays on (same Wi-Fi as the printer), open this admin page and tap <a class="btn btn-outline btn-sm" href="/api/admin/printer-setup.bat" download>⬇ Download printer setup</a> <span class="muted small">(this file only opens on Windows, not on Android)</span></li>
+                  <li>Double-click the downloaded file <b>Down Town printer</b>. If Windows shows “Windows protected your PC”, tap <b>More info → Run anyway</b>. The first time it installs what it needs (a few minutes). Keep its window open; it also starts by itself whenever the computer turns on.</li>
+                  <li>This box turns green: <b>Print helper connected … is ready</b>. Tap <b>Print a test page</b>.</li>
+                </ol>
+                <p class="muted small">The setup file works without your password, so don't share it. If it was shared by mistake, <button type="button" class="link-btn" id="newPrinterKey">make a new setup file</button> (old ones stop working).</p>
+              </details>
+            </div>
+
+            <div data-mode="dialog">
+              <p class="printer-state">KOT and Bill open this device's print window. Pick your printer there.</p>
+            </div>
+
+            <label class="row-switch" id="autoKotRow" style="margin-top:10px"><span><b>Print the kitchen ticket when I tap Accept</b><small>On this device only.</small></span><span class="switch"><input type="checkbox" id="autoKot"><span></span></span></label>
           </div>
           <div class="a-card">
             <h3>Website QR code</h3>
